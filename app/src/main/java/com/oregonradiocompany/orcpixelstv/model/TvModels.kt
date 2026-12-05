@@ -44,4 +44,7 @@ data class TvUiState(
     val fps: Float = 0f,
     val frameWidth: Int = 160,
     val frameHeight: Int = 90,
+    val standaloneFeedLabel: String = "Clock Wall",
+    val syncedFeedCount: Int = 5,
+    val mode: String = "standalone",
 )

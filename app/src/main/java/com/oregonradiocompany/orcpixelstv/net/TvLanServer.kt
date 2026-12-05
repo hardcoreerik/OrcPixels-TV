@@ -5,6 +5,7 @@ import com.oregonradiocompany.orcpixelstv.data.TvVault
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
 import com.oregonradiocompany.orcpixelstv.model.TvUiState
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
@@ -26,6 +27,8 @@ class TvLanServer(
     private val onConfig: (LedStyle?, LayoutPreset?, Int?, Boolean?, Boolean?) -> Unit,
     private val onPaired: () -> Unit,
     private val onLanClientChanged: (Boolean) -> Unit,
+    private val onSynced: () -> Unit = {},
+    private val getSyncedFeeds: () -> List<String> = { emptyList() },
 ) {
     private val running = AtomicBoolean(false)
     private val pool = Executors.newCachedThreadPool()
@@ -104,7 +107,10 @@ class TvLanServer(
                     put("oled_shift", st.oledShiftEnabled)
                     put("power", st.powerOn)
                     put("paired", vault.isPaired())
-                    put("version", "0.1.0")
+                    put("version", "0.2.0")
+                    put("mode", st.mode)
+                    put("standalone_feed", st.standaloneFeedLabel)
+                    put("standalone_feeds", JSONArray(getSyncedFeeds()))
                 }
                 sendJson(output, 200, json.toString())
                 return
@@ -210,7 +216,14 @@ class TvLanServer(
             if (method == "POST" && path == "/api/sync") {
                 val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 524_288) ?: 0
                 val body = FrameProtocol.readExact(input, len).toString(Charsets.UTF_8)
+                try {
+                    JSONObject(body)
+                } catch (_: Exception) {
+                    sendJson(output, 400, """{"error":"Invalid JSON"}""")
+                    return
+                }
                 vault.saveSyncedConfig(body)
+                onSynced()
                 sendJson(output, 200, """{"ok":true}""")
                 return
             }
@@ -239,7 +252,10 @@ class TvLanServer(
                         if (obj != null) {
                             when (obj.optString("type")) {
                                 "config" -> applyConfigJson(obj)
-                                "sync_settings" -> vault.saveSyncedConfig(obj.toString())
+                                "sync_settings" -> {
+                                    vault.saveSyncedConfig(obj.toString())
+                                    onSynced()
+                                }
                                 "ping" -> FrameProtocol.writeWsFrame(
                                     output,
                                     0x1,

@@ -1,8 +1,18 @@
 package com.oregonradiocompany.orcpixelstv
 
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
+import com.oregonradiocompany.orcpixelstv.model.SyncedSettings
 import com.oregonradiocompany.orcpixelstv.net.FrameProtocol
+import com.oregonradiocompany.orcpixelstv.offline.CoinQuote
+import com.oregonradiocompany.orcpixelstv.offline.CryptoData
+import com.oregonradiocompany.orcpixelstv.offline.FeedSnapshot
+import com.oregonradiocompany.orcpixelstv.offline.GithubData
+import com.oregonradiocompany.orcpixelstv.offline.IssData
 import com.oregonradiocompany.orcpixelstv.offline.OfflineClockRenderer
+import com.oregonradiocompany.orcpixelstv.offline.PixelCanvas
+import com.oregonradiocompany.orcpixelstv.offline.SolarData
+import com.oregonradiocompany.orcpixelstv.offline.StandaloneWallRenderer
+import com.oregonradiocompany.orcpixelstv.offline.WeatherData
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -122,6 +132,61 @@ class CoreTests {
             )
             assertEquals(preset.width * preset.height * 3, rgb.size)
             assertTrue(rgb.any { it.toInt() != 0 })
+        }
+    }
+
+    @Test
+    fun syncedSettingsParsesValidClampsAndFallbacks() {
+        val def = SyncedSettings.fromJson("not json at all")
+        assertEquals(SyncedSettings.DEFAULT_FEEDS, def.feeds)
+        assertEquals(25, def.rotateSeconds)
+
+        val parsed = SyncedSettings.fromJson(
+            """{"feeds":["clock","weather","invalid_feed"],"rotate_seconds":5,"weather_city":"Seattle","temp_unit":"c","clock_24h":true}"""
+        )
+        assertEquals(listOf("clock", "weather"), parsed.feeds)
+        assertEquals(10, parsed.rotateSeconds)
+        assertEquals("Seattle", parsed.weatherCity)
+        assertEquals("C", parsed.tempUnit)
+        assertTrue(parsed.clock24h)
+    }
+
+    @Test
+    fun pixelCanvasBoundsSafe() {
+        val c = PixelCanvas(16, 8)
+        c.setPixel(-5, -2, 255, 0, 0)
+        c.setPixel(99, 99, 0, 255, 0)
+        c.fillRect(-2, -2, 6, 4, 10, 20, 30)
+        c.drawLine(-3, -3, 20, 12, 255, 255, 255)
+        c.drawSparkline(0, 0, 16, 8, listOf(10.0, 20.0, 15.0), 0, 200, 255)
+        assertEquals(16 * 8 * 3, c.rgb.size)
+        assertTrue(c.rgb.any { it.toInt() != 0 })
+    }
+
+    @Test
+    fun standaloneWallRendersAllFeedsAndPresets() {
+        val settings = SyncedSettings(githubUser = "octocat")
+        val snap = FeedSnapshot(
+            weather = WeatherData("Portland", 64.2, "F", 70.0, 48.0, 6.0, "CLEAR", listOf(55.0, 60.0, 64.0), 1L),
+            solar = SolarData(152, 2.3, "G0", "GOOD", 1L),
+            crypto = CryptoData(listOf(CoinQuote("BTC", 96500.0, 2.4)), 1L),
+            iss = IssData(45.5, -122.6, 418.0, 27600.0, "DAYLIGHT", 1L),
+            github = GithubData("octocat", 12, 340, 1L),
+        )
+        for (preset in LayoutPreset.entries) {
+            for (feed in SyncedSettings.ALLOWED_FEEDS) {
+                val rgb = StandaloneWallRenderer.render(
+                    width = preset.width,
+                    height = preset.height,
+                    nowMs = 1_760_000_000_000L,
+                    feedId = feed,
+                    settings = settings,
+                    snap = snap,
+                    rotateFraction = 0.4f,
+                )
+                assertEquals(preset.width * preset.height * 3, rgb.size)
+                assertTrue(rgb.any { it.toInt() != 0 })
+            }
         }
     }
 }

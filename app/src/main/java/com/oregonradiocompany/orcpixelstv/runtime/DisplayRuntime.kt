@@ -6,10 +6,13 @@ import com.oregonradiocompany.orcpixelstv.gl.LedMatrixRenderer
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
 import com.oregonradiocompany.orcpixelstv.model.PixelFrame
+import com.oregonradiocompany.orcpixelstv.model.SyncedSettings
 import com.oregonradiocompany.orcpixelstv.model.TvUiState
 import com.oregonradiocompany.orcpixelstv.net.MdnsAdvertiser
 import com.oregonradiocompany.orcpixelstv.net.TvLanServer
 import com.oregonradiocompany.orcpixelstv.offline.OfflineClockRenderer
+import com.oregonradiocompany.orcpixelstv.offline.StandaloneFeedFetcher
+import com.oregonradiocompany.orcpixelstv.offline.StandaloneWallRenderer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +31,16 @@ class DisplayRuntime private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameSeq = AtomicLong(0L)
     private val mdns = MdnsAdvertiser(appContext)
+    private val fetcher = StandaloneFeedFetcher()
+
+    @Volatile
+    private var syncedSettings: SyncedSettings = SyncedSettings.fromJson(vault.loadSyncedConfig())
+
+    @Volatile
+    private var feedIndex = 0
+
+    @Volatile
+    private var feedSwitchedAtMs = System.currentTimeMillis()
 
     private val _state = MutableStateFlow(
         TvUiState(
@@ -39,6 +52,9 @@ class DisplayRuntime private constructor(context: Context) {
             pin = vault.getPin(),
             localIp = TvLanServer.localLanIp(),
             port = PORT,
+            standaloneFeedLabel = SyncedSettings.feedTitle(syncedSettings.feeds.first()),
+            syncedFeedCount = syncedSettings.feeds.size,
+            mode = if (vault.isPaired()) "standalone" else "pairing",
         )
     )
     val state: StateFlow<TvUiState> = _state.asStateFlow()
@@ -56,6 +72,19 @@ class DisplayRuntime private constructor(context: Context) {
         onLanClientChanged = { connected ->
             _state.update { it.copy(lanConnected = connected) }
         },
+        onSynced = {
+            val nextCfg = SyncedSettings.fromJson(vault.loadSyncedConfig())
+            syncedSettings = nextCfg
+            feedIndex = 0
+            feedSwitchedAtMs = System.currentTimeMillis()
+            _state.update {
+                it.copy(
+                    standaloneFeedLabel = SyncedSettings.feedTitle(nextCfg.feeds.first()),
+                    syncedFeedCount = nextCfg.feeds.size,
+                )
+            }
+        },
+        getSyncedFeeds = { syncedSettings.feeds },
     )
 
     private var started = false
@@ -72,6 +101,17 @@ class DisplayRuntime private constructor(context: Context) {
         started = true
         lanServer.start()
         mdns.start(vault.deviceId(), PORT, vault.isPaired())
+        scope.launch(Dispatchers.IO) {
+            while (true) {
+                val st = _state.value
+                val now = System.currentTimeMillis()
+                val lanActive = st.lanConnected && (now - st.lastLanFrameAtMs <= 10_000L)
+                if (st.paired && st.powerOn && !lanActive) {
+                    fetcher.refreshDue(syncedSettings, now)
+                }
+                delay(5_000L)
+            }
+        }
         scope.launch {
             while (true) {
                 val now = System.currentTimeMillis()
@@ -82,22 +122,58 @@ class DisplayRuntime private constructor(context: Context) {
                 }
                 if (st.powerOn && (now - st.lastLanFrameAtMs > 10_000L)) {
                     val preset = st.layoutPreset
-                    val rgb = OfflineClockRenderer.render(
-                        width = preset.width,
-                        height = preset.height,
-                        nowMs = now,
-                        paired = st.paired,
-                        localIp = ip,
-                        port = st.port,
-                        pin = st.pin,
-                    )
-                    renderer.submitFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
-                    _state.update {
-                        it.copy(
-                            frameWidth = preset.width,
-                            frameHeight = preset.height,
-                            fps = 1f,
+                    if (!st.paired) {
+                        val rgb = OfflineClockRenderer.render(
+                            width = preset.width,
+                            height = preset.height,
+                            nowMs = now,
+                            paired = false,
+                            localIp = ip,
+                            port = st.port,
+                            pin = st.pin,
                         )
+                        renderer.submitFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
+                        _state.update {
+                            it.copy(
+                                frameWidth = preset.width,
+                                frameHeight = preset.height,
+                                fps = 1f,
+                                mode = "pairing",
+                                standaloneFeedLabel = "Pairing Clock",
+                            )
+                        }
+                    } else {
+                        val cfg = syncedSettings
+                        val feeds = cfg.feeds
+                        val rotateMs = cfg.rotateSeconds * 1000L
+                        val elapsed = (now - feedSwitchedAtMs).coerceAtLeast(0L)
+                        if (elapsed >= rotateMs && feeds.size > 1) {
+                            feedIndex = (feedIndex + 1) % feeds.size
+                            feedSwitchedAtMs = now
+                        }
+                        val idx = ((feedIndex % feeds.size) + feeds.size) % feeds.size
+                        val feedId = feeds[idx]
+                        val frac = ((now - feedSwitchedAtMs).coerceAtLeast(0L).toFloat() / rotateMs.toFloat()).coerceIn(0f, 1f)
+                        val rgb = StandaloneWallRenderer.render(
+                            width = preset.width,
+                            height = preset.height,
+                            nowMs = now,
+                            feedId = feedId,
+                            settings = cfg,
+                            snap = fetcher.snapshot(),
+                            rotateFraction = frac,
+                        )
+                        renderer.submitFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
+                        _state.update {
+                            it.copy(
+                                frameWidth = preset.width,
+                                frameHeight = preset.height,
+                                fps = 1f,
+                                mode = "standalone",
+                                standaloneFeedLabel = SyncedSettings.feedTitle(feedId),
+                                syncedFeedCount = feeds.size,
+                            )
+                        }
                     }
                 }
                 delay(1000L)
@@ -125,6 +201,7 @@ class DisplayRuntime private constructor(context: Context) {
                 frameWidth = width,
                 frameHeight = height,
                 fps = measuredFps,
+                mode = "lan",
             )
         }
     }
@@ -156,6 +233,15 @@ class DisplayRuntime private constructor(context: Context) {
     fun regeneratePin() {
         val nextPin = vault.regeneratePin()
         _state.update { it.copy(pin = nextPin, pinLockedUntilMs = 0L) }
+    }
+
+    fun stepStandaloneFeed(delta: Int) {
+        val feeds = syncedSettings.feeds
+        if (feeds.isEmpty()) return
+        feedIndex = ((feedIndex + delta) % feeds.size + feeds.size) % feeds.size
+        feedSwitchedAtMs = System.currentTimeMillis()
+        val feedId = feeds[feedIndex]
+        _state.update { it.copy(standaloneFeedLabel = SyncedSettings.feedTitle(feedId)) }
     }
 
     fun unpair() {

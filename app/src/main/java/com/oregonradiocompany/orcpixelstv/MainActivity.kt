@@ -113,6 +113,10 @@ class MainActivity : ComponentActivity() {
                             touch()
                             runtime.regeneratePin()
                         },
+                        onNextFeed = {
+                            touch()
+                            runtime.stepStandaloneFeed(1)
+                        },
                         onUnpair = {
                             touch()
                             runtime.unpair()
@@ -141,6 +145,14 @@ class MainActivity : ComponentActivity() {
             showOverlay = false
             return true
         }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            runtime.stepStandaloneFeed(1)
+            return true
+        }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+            runtime.stepStandaloneFeed(-1)
+            return true
+        }
         return super.onKeyDown(keyCode, event)
     }
 }
@@ -153,6 +165,7 @@ private fun TvOverlayCard(
     onBrightnessDelta: (Int) -> Unit,
     onToggleShift: () -> Unit,
     onNewPin: () -> Unit,
+    onNextFeed: () -> Unit,
     onUnpair: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -182,7 +195,11 @@ private fun TvOverlayCard(
             )
             Text(
                 text = "${state.localIp}:${state.port}  |  ${state.frameWidth}x${state.frameHeight}  |  " +
-                    if (state.lanConnected) "LAN LIVE (${state.fps.toInt()} fps)" else "OFFLINE CLOCK",
+                    when {
+                        state.mode == "lan" && state.lanConnected -> "LAN LIVE (${state.fps.toInt()} fps)"
+                        state.paired -> "STANDALONE: ${state.standaloneFeedLabel}"
+                        else -> "PAIRING MODE"
+                    },
                 color = Color(0xFF9AC8B0),
                 fontSize = 14.sp,
                 fontFamily = FontFamily.Monospace,
@@ -242,6 +259,10 @@ private fun TvOverlayCard(
                 onClick = onNewPin,
             )
             if (state.paired) {
+                TvBtn(
+                    text = "Next Feed",
+                    onClick = onNextFeed,
+                )
                 TvBtn(
                     text = "Unpair",
                     onClick = onUnpair,
