@@ -1,0 +1,274 @@
+package com.oregonradiocompany.orcpixelstv
+
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.oregonradiocompany.orcpixelstv.gl.LedMatrixView
+import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
+import com.oregonradiocompany.orcpixelstv.model.LedStyle
+import com.oregonradiocompany.orcpixelstv.model.TvUiState
+import com.oregonradiocompany.orcpixelstv.runtime.DisplayRuntime
+import kotlinx.coroutines.delay
+
+class MainActivity : ComponentActivity() {
+
+    private lateinit var runtime: DisplayRuntime
+    private var showOverlay by mutableStateOf(false)
+    private var lastInteractAt by mutableLongStateOf(0L)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        runtime = DisplayRuntime.get(this)
+        runtime.ensureStarted()
+
+        setContent {
+            val state by runtime.state.collectAsState()
+            LaunchedEffect(showOverlay, lastInteractAt) {
+                if (showOverlay) {
+                    delay(10_000L)
+                    if (System.currentTimeMillis() - lastInteractAt >= 9_500L) {
+                        showOverlay = false
+                    }
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black),
+            ) {
+                LedMatrixView(
+                    renderer = runtime.renderer,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                AnimatedVisibility(
+                    visible = showOverlay,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(32.dp),
+                ) {
+                    TvOverlayCard(
+                        state = state,
+                        onCycleStyle = {
+                            touch()
+                            val list = LedStyle.entries
+                            val next = list[(list.indexOf(state.ledStyle) + 1) % list.size]
+                            runtime.applyConfig(ledStyle = next)
+                        },
+                        onCycleLayout = {
+                            touch()
+                            val list = LayoutPreset.entries
+                            val next = list[(list.indexOf(state.layoutPreset) + 1) % list.size]
+                            runtime.applyConfig(layoutPreset = next)
+                        },
+                        onBrightnessDelta = { delta ->
+                            touch()
+                            runtime.applyConfig(brightness = (state.brightness + delta).coerceIn(10, 100))
+                        },
+                        onToggleShift = {
+                            touch()
+                            runtime.applyConfig(oledShiftEnabled = !state.oledShiftEnabled)
+                        },
+                        onNewPin = {
+                            touch()
+                            runtime.regeneratePin()
+                        },
+                        onUnpair = {
+                            touch()
+                            runtime.unpair()
+                        },
+                        onClose = { showOverlay = false },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun touch() {
+        lastInteractAt = System.currentTimeMillis()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        touch()
+        if (!showOverlay && (keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_MENU)
+        ) {
+            showOverlay = true
+            return true
+        }
+        if (showOverlay && keyCode == KeyEvent.KEYCODE_BACK) {
+            showOverlay = false
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}
+
+@Composable
+private fun TvOverlayCard(
+    state: TvUiState,
+    onCycleStyle: () -> Unit,
+    onCycleLayout: () -> Unit,
+    onBrightnessDelta: (Int) -> Unit,
+    onToggleShift: () -> Unit,
+    onNewPin: () -> Unit,
+    onUnpair: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        firstFocus.requestFocus()
+    }
+
+    Column(
+        modifier = Modifier
+            .widthIn(max = 860.dp)
+            .background(Color(0xE80C1210), RoundedCornerShape(16.dp))
+            .border(1.dp, Color(0xFF28D25A), RoundedCornerShape(16.dp))
+            .padding(20.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "ORCPIXELS TV",
+                color = Color(0xFF28D25A),
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace,
+            )
+            Text(
+                text = "${state.localIp}:${state.port}  |  ${state.frameWidth}x${state.frameHeight}  |  " +
+                    if (state.lanConnected) "LAN LIVE (${state.fps.toInt()} fps)" else "OFFLINE CLOCK",
+                color = Color(0xFF9AC8B0),
+                fontSize = 14.sp,
+                fontFamily = FontFamily.Monospace,
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Text(
+            text = if (state.paired) {
+                "Paired with OrcPixels PC  (New Pair PIN: ${state.pin})"
+            } else {
+                "Not paired — In OrcPixels Web UI add Android TV ${state.localIp}:${state.port} with PIN ${state.pin}"
+            },
+            color = Color(0xFFFFD166),
+            fontSize = 14.sp,
+            fontFamily = FontFamily.Monospace,
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvBtn(
+                text = "Style: ${state.ledStyle.label}",
+                modifier = Modifier.focusRequester(firstFocus),
+                onClick = onCycleStyle,
+            )
+            TvBtn(
+                text = "Grid: ${state.layoutPreset.label}",
+                onClick = onCycleLayout,
+            )
+            TvBtn(
+                text = "Bright -",
+                onClick = { onBrightnessDelta(-10) },
+            )
+            TvBtn(
+                text = "${state.brightness}%",
+                onClick = { onBrightnessDelta(10) },
+            )
+        }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvBtn(
+                text = "OLED Shift: ${if (state.oledShiftEnabled) "ON" else "OFF"}",
+                onClick = onToggleShift,
+            )
+            TvBtn(
+                text = "New PIN",
+                onClick = onNewPin,
+            )
+            if (state.paired) {
+                TvBtn(
+                    text = "Unpair",
+                    onClick = onUnpair,
+                )
+            }
+            TvBtn(
+                text = "Hide",
+                onClick = onClose,
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvBtn(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = Color(0xFF1A2822),
+            contentColor = Color(0xFFEAF7EE),
+        ),
+    ) {
+        Text(text = text, fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+    }
+}

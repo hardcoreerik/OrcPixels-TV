@@ -1,0 +1,47 @@
+package com.oregonradiocompany.orcpixelstv.model
+
+enum class LedStyle(val id: String, val label: String, val shaderMode: Int) {
+    ROUND_LED("round_led", "Round LED + Bloom", 0),
+    DIFFUSED_SQUARE("diffused_square", "Diffused Acrylic", 1),
+    CRISP_PIXEL("crisp_pixel", "Crisp Pixel Art", 2);
+
+    companion object {
+        fun fromId(id: String?): LedStyle = entries.firstOrNull { it.id == id } ?: ROUND_LED
+    }
+}
+
+enum class LayoutPreset(val id: String, val label: String, val width: Int, val height: Int) {
+    WALL_160x90("wall_160x90", "LED Wall 160x90", 160, 90),
+    WIDE_128x72("wide_128x72", "Wide Matrix 128x72", 128, 72),
+    FINE_192x108("fine_192x108", "Fine Pitch 192x108", 192, 108),
+    CLASSIC_64x64("classic_64x64", "Classic 64x64", 64, 64);
+
+    companion object {
+        fun fromId(id: String?): LayoutPreset = entries.firstOrNull { it.id == id } ?: WALL_160x90
+    }
+}
+
+class PixelFrame(
+    val width: Int,
+    val height: Int,
+    val rgb: ByteArray,
+    val seq: Long,
+)
+
+data class TvUiState(
+    val ledStyle: LedStyle = LedStyle.ROUND_LED,
+    val layoutPreset: LayoutPreset = LayoutPreset.WALL_160x90,
+    val brightness: Int = 75,
+    val oledShiftEnabled: Boolean = true,
+    val powerOn: Boolean = true,
+    val paired: Boolean = false,
+    val pin: String = "000000",
+    val pinLockedUntilMs: Long = 0L,
+    val localIp: String = "0.0.0.0",
+    val port: Int = 18766,
+    val lanConnected: Boolean = false,
+    val lastLanFrameAtMs: Long = 0L,
+    val fps: Float = 0f,
+    val frameWidth: Int = 160,
+    val frameHeight: Int = 90,
+)

@@ -1,0 +1,340 @@
+package com.oregonradiocompany.orcpixelstv.net
+
+import android.os.Build
+import com.oregonradiocompany.orcpixelstv.data.TvVault
+import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
+import com.oregonradiocompany.orcpixelstv.model.LedStyle
+import com.oregonradiocompany.orcpixelstv.model.TvUiState
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.OutputStream
+import java.net.Inet4Address
+import java.net.NetworkInterface
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+class TvLanServer(
+    private val vault: TvVault,
+    private val port: Int = 18766,
+    private val getState: () -> TvUiState,
+    private val onFrame: (Int, Int, ByteArray) -> Unit,
+    private val onConfig: (LedStyle?, LayoutPreset?, Int?, Boolean?, Boolean?) -> Unit,
+    private val onPaired: () -> Unit,
+    private val onLanClientChanged: (Boolean) -> Unit,
+) {
+    private val running = AtomicBoolean(false)
+    private val pool = Executors.newCachedThreadPool()
+    private var serverSocket: ServerSocket? = null
+
+    fun start() {
+        if (!running.compareAndSet(false, true)) return
+        pool.execute {
+            try {
+                val ss = ServerSocket(port)
+                serverSocket = ss
+                while (running.get()) {
+                    val client = try {
+                        ss.accept()
+                    } catch (_: Exception) {
+                        if (!running.get()) break
+                        continue
+                    }
+                    pool.execute { handleClient(client) }
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun stop() {
+        running.set(false)
+        try {
+            serverSocket?.close()
+        } catch (_: Exception) {
+        }
+        serverSocket = null
+        pool.shutdownNow()
+    }
+
+    private fun handleClient(sock: Socket) {
+        sock.use { s ->
+            if (!FrameProtocol.isPrivateLanAddress(s.inetAddress)) {
+                return
+            }
+            s.soTimeout = 15_000
+            val input = BufferedInputStream(s.getInputStream(), 65536)
+            val output = s.getOutputStream()
+
+            val head = readHttpHeader(input) ?: return
+            val lines = head.split("\r\n")
+            if (lines.isEmpty()) return
+            val reqParts = lines[0].split(" ")
+            if (reqParts.size < 2) return
+            val method = reqParts[0].uppercase()
+            val fullPath = reqParts[1]
+            val qIdx = fullPath.indexOf('?')
+            val path = if (qIdx >= 0) fullPath.substring(0, qIdx) else fullPath
+            val query = if (qIdx >= 0) parseQuery(fullPath.substring(qIdx + 1)) else emptyMap()
+
+            val headers = mutableMapOf<String, String>()
+            for (i in 1 until lines.size) {
+                val idx = lines[i].indexOf(':')
+                if (idx > 0) {
+                    headers[lines[i].substring(0, idx).trim().lowercase()] =
+                        lines[i].substring(idx + 1).trim()
+                }
+            }
+
+            if (method == "GET" && path == "/api/info") {
+                val st = getState()
+                val json = JSONObject().apply {
+                    put("id", vault.deviceId())
+                    put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                    put("model", Build.MODEL)
+                    put("width", st.layoutPreset.width)
+                    put("height", st.layoutPreset.height)
+                    put("led_style", st.ledStyle.id)
+                    put("layout_mode", st.layoutPreset.id)
+                    put("brightness", st.brightness)
+                    put("oled_shift", st.oledShiftEnabled)
+                    put("power", st.powerOn)
+                    put("paired", vault.isPaired())
+                    put("version", "0.1.0")
+                }
+                sendJson(output, 200, json.toString())
+                return
+            }
+
+            if (method == "POST" && path == "/api/pair") {
+                val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 65536) ?: 0
+                val body = FrameProtocol.readExact(input, len).toString(Charsets.UTF_8)
+                val req = try {
+                    JSONObject(body)
+                } catch (_: Exception) {
+                    sendJson(output, 400, """{"error":"Invalid JSON"}""")
+                    return
+                }
+                val now = System.currentTimeMillis()
+                if (now < vault.getLockedUntilMs()) {
+                    sendJson(output, 429, """{"error":"Too many wrong PINs; wait 30s"}""")
+                    return
+                }
+                val pin = req.optString("pin", "")
+                val token = vault.verifyAndPair(pin, now)
+                if (token == null) {
+                    sendJson(output, 403, """{"error":"Invalid PIN"}""")
+                    return
+                }
+                onPaired()
+                val resp = JSONObject().apply {
+                    put("token", token)
+                    put("id", vault.deviceId())
+                    put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                }
+                sendJson(output, 200, resp.toString())
+                return
+            }
+
+            // Authenticated routes
+            val bearer = headers["authorization"]?.removePrefix("Bearer ")?.trim()
+            val tok = bearer ?: query["token"]
+            if (!vault.verifyToken(tok)) {
+                sendJson(output, 401, """{"error":"Unauthorized"}""")
+                return
+            }
+
+            if (method == "GET" && path == "/ws" &&
+                headers["upgrade"]?.lowercase() == "websocket"
+            ) {
+                val wsKey = headers["sec-websocket-key"]
+                if (wsKey.isNullOrBlank()) {
+                    sendJson(output, 400, """{"error":"Missing Sec-WebSocket-Key"}""")
+                    return
+                }
+                val accept = FrameProtocol.wsAcceptKey(wsKey)
+                val upgradeResp = "HTTP/1.1 101 Switching Protocols\r\n" +
+                    "Upgrade: websocket\r\n" +
+                    "Connection: Upgrade\r\n" +
+                    "Sec-WebSocket-Accept: $accept\r\n\r\n"
+                output.write(upgradeResp.toByteArray(Charsets.US_ASCII))
+                output.flush()
+                handleWebSocket(s, input, output)
+                return
+            }
+
+            if (method == "POST" && path == "/api/frame") {
+                val len = headers["content-length"]?.toIntOrNull() ?: 0
+                if (len <= 0 || len > FrameProtocol.MAX_WS_PAYLOAD) {
+                    sendJson(output, 400, """{"error":"Invalid frame length"}""")
+                    return
+                }
+                val raw = FrameProtocol.readExact(input, len)
+                try {
+                    val decoded = FrameProtocol.decodeOpFrame(raw)
+                    onFrame(decoded.width, decoded.height, decoded.rgb)
+                    sendJson(output, 200, """{"ok":true}""")
+                } catch (e: Exception) {
+                    sendJson(output, 400, JSONObject().put("error", e.message ?: "Bad frame").toString())
+                }
+                return
+            }
+
+            if (method == "POST" && path == "/api/config") {
+                val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 65536) ?: 0
+                val body = FrameProtocol.readExact(input, len).toString(Charsets.UTF_8)
+                val req = try {
+                    JSONObject(body)
+                } catch (_: Exception) {
+                    sendJson(output, 400, """{"error":"Invalid JSON"}""")
+                    return
+                }
+                applyConfigJson(req)
+                val st = getState()
+                val resp = JSONObject().apply {
+                    put("ok", true)
+                    put("led_style", st.ledStyle.id)
+                    put("layout_mode", st.layoutPreset.id)
+                    put("brightness", st.brightness)
+                    put("oled_shift", st.oledShiftEnabled)
+                    put("power", st.powerOn)
+                }
+                sendJson(output, 200, resp.toString())
+                return
+            }
+
+            if (method == "POST" && path == "/api/sync") {
+                val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 524_288) ?: 0
+                val body = FrameProtocol.readExact(input, len).toString(Charsets.UTF_8)
+                vault.saveSyncedConfig(body)
+                sendJson(output, 200, """{"ok":true}""")
+                return
+            }
+
+            sendJson(output, 404, """{"error":"Not found"}""")
+        }
+    }
+
+    private fun handleWebSocket(sock: Socket, input: InputStream, output: OutputStream) {
+        sock.soTimeout = 45_000
+        onLanClientChanged(true)
+        try {
+            while (running.get()) {
+                val msg = FrameProtocol.readWsMessage(input) ?: break
+                when (msg.opcode) {
+                    0x2 -> { // binary OP frame
+                        val decoded = FrameProtocol.decodeOpFrame(msg.payload)
+                        onFrame(decoded.width, decoded.height, decoded.rgb)
+                    }
+                    0x1 -> { // text JSON control
+                        val obj = try {
+                            JSONObject(msg.payload.toString(Charsets.UTF_8))
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (obj != null) {
+                            when (obj.optString("type")) {
+                                "config" -> applyConfigJson(obj)
+                                "sync_settings" -> vault.saveSyncedConfig(obj.toString())
+                                "ping" -> FrameProtocol.writeWsFrame(
+                                    output,
+                                    0x1,
+                                    """{"type":"pong"}""".toByteArray(Charsets.UTF_8),
+                                )
+                            }
+                        }
+                    }
+                    0x9 -> FrameProtocol.writeWsFrame(output, 0xA, msg.payload) // pong
+                    0x8 -> {
+                        FrameProtocol.writeWsFrame(output, 0x8, ByteArray(0))
+                        break
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        } finally {
+            onLanClientChanged(false)
+        }
+    }
+
+    private fun applyConfigJson(obj: JSONObject) {
+        val style = if (obj.has("led_style")) LedStyle.fromId(obj.optString("led_style")) else null
+        val layout = if (obj.has("layout_mode")) LayoutPreset.fromId(obj.optString("layout_mode")) else null
+        val bright = if (obj.has("brightness")) obj.optInt("brightness") else null
+        val shift = if (obj.has("oled_shift")) obj.optBoolean("oled_shift") else null
+        val power = if (obj.has("power")) obj.optBoolean("power") else null
+        onConfig(style, layout, bright, shift, power)
+    }
+
+    private fun readHttpHeader(input: InputStream): String? {
+        val buf = ByteArrayOutputStream(1024)
+        var state = 0
+        while (buf.size() < 16384) {
+            val b = input.read()
+            if (b == -1) return null
+            buf.write(b)
+            state = when {
+                state == 0 && b == '\r'.code -> 1
+                state == 1 && b == '\n'.code -> 2
+                state == 2 && b == '\r'.code -> 3
+                state == 3 && b == '\n'.code -> return String(buf.toByteArray(), Charsets.ISO_8859_1)
+                b == '\r'.code -> 1
+                else -> 0
+            }
+        }
+        return null
+    }
+
+    private fun parseQuery(q: String): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        for (part in q.split('&')) {
+            val idx = part.indexOf('=')
+            if (idx > 0) {
+                val k = URLDecoder.decode(part.substring(0, idx), "UTF-8")
+                val v = URLDecoder.decode(part.substring(idx + 1), "UTF-8")
+                out[k] = v
+            }
+        }
+        return out
+    }
+
+    private fun sendJson(output: OutputStream, code: Int, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val reason = when (code) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            429 -> "Too Many Requests"
+            else -> "Error"
+        }
+        val hdr = "HTTP/1.1 $code $reason\r\n" +
+            "Content-Type: application/json\r\n" +
+            "Content-Length: ${bytes.size}\r\n" +
+            "Connection: close\r\n\r\n"
+        output.write(hdr.toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.flush()
+    }
+
+    companion object {
+        fun localLanIp(): String {
+            return try {
+                NetworkInterface.getNetworkInterfaces().toList()
+                    .asSequence()
+                    .filter { it.isUp && !it.isLoopback }
+                    .flatMap { it.inetAddresses.toList().asSequence() }
+                    .filterIsInstance<Inet4Address>()
+                    .firstOrNull { FrameProtocol.isPrivateLanAddress(it) }
+                    ?.hostAddress ?: "127.0.0.1"
+            } catch (_: Exception) {
+                "127.0.0.1"
+            }
+        }
+    }
+}
