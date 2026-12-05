@@ -80,6 +80,26 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                 )
                 AnimatedVisibility(
+                    visible = state.hudNotice.isNotBlank() && !showOverlay,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(24.dp),
+                ) {
+                    Text(
+                        text = state.hudNotice,
+                        color = Color(0xFFEAF7EE),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .background(Color(0xDC0C1210), RoundedCornerShape(10.dp))
+                            .border(1.dp, Color(0xFF28D25A), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+                AnimatedVisibility(
                     visible = showOverlay,
                     enter = fadeIn(),
                     exit = fadeOut(),
@@ -117,6 +137,10 @@ class MainActivity : ComponentActivity() {
                             touch()
                             runtime.stepStandaloneFeed(1)
                         },
+                        onTogglePause = {
+                            touch()
+                            runtime.toggleRotationPause()
+                        },
                         onUnpair = {
                             touch()
                             runtime.unpair()
@@ -153,6 +177,18 @@ class MainActivity : ComponentActivity() {
             runtime.stepStandaloneFeed(-1)
             return true
         }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+            runtime.adjustBrightness(5)
+            return true
+        }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+            runtime.adjustBrightness(-5)
+            return true
+        }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            runtime.toggleRotationPause()
+            return true
+        }
         return super.onKeyDown(keyCode, event)
     }
 }
@@ -166,6 +202,7 @@ private fun TvOverlayCard(
     onToggleShift: () -> Unit,
     onNewPin: () -> Unit,
     onNextFeed: () -> Unit,
+    onTogglePause: () -> Unit,
     onUnpair: () -> Unit,
     onClose: () -> Unit,
 ) {
@@ -262,6 +299,10 @@ private fun TvOverlayCard(
                 TvBtn(
                     text = "Next Feed",
                     onClick = onNextFeed,
+                )
+                TvBtn(
+                    text = if (state.rotationPaused) "Resume Feeds" else "Pause Feeds",
+                    onClick = onTogglePause,
                 )
                 TvBtn(
                     text = "Unpair",

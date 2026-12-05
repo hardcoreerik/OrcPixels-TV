@@ -16,7 +16,7 @@ data class SyncedSettings(
     val githubToken: String = "",
 ) {
     companion object {
-        val ALLOWED_FEEDS = listOf("clock", "weather", "solar", "crypto", "iss", "github")
+        val ALLOWED_FEEDS = listOf("clock", "weather", "solar", "crypto", "iss", "aurora", "starfield", "github")
         val DEFAULT_FEEDS = listOf("clock", "weather", "solar", "crypto", "iss")
         val DEFAULT_COINS = listOf("bitcoin", "ethereum", "solana")
 
@@ -26,6 +26,8 @@ data class SyncedSettings(
             "solar" -> "Solar / HF"
             "crypto" -> "Crypto"
             "iss" -> "ISS Tracker"
+            "aurora" -> "Aurora"
+            "starfield" -> "Starfield"
             "github" -> "GitHub"
             else -> id.replaceFirstChar { it.uppercaseChar() }
         }

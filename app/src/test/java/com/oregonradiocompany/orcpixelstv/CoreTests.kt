@@ -1,6 +1,7 @@
 package com.oregonradiocompany.orcpixelstv
 
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
+import com.oregonradiocompany.orcpixelstv.model.LedStyle
 import com.oregonradiocompany.orcpixelstv.model.SyncedSettings
 import com.oregonradiocompany.orcpixelstv.net.FrameProtocol
 import com.oregonradiocompany.orcpixelstv.offline.CoinQuote
@@ -188,5 +189,22 @@ class CoreTests {
                 assertTrue(rgb.any { it.toInt() != 0 })
             }
         }
+    }
+
+    @Test
+    fun ledStylesAndAnimatedFeedsWork() {
+        assertEquals(LedStyle.HUB75_SMD, LedStyle.fromId("hub75_smd"))
+        assertEquals(4, LedStyle.entries.map { it.shaderMode }.distinct().size)
+
+        val parsed = SyncedSettings.fromJson("""{"feeds":["aurora","starfield"]}""")
+        assertEquals(listOf("aurora", "starfield"), parsed.feeds)
+
+        val f1 = StandaloneWallRenderer.render(160, 90, 1_000L, "aurora", parsed, FeedSnapshot())
+        val f2 = StandaloneWallRenderer.render(160, 90, 2_500L, "aurora", parsed, FeedSnapshot())
+        assertFalse(f1.contentEquals(f2))
+
+        val s1 = StandaloneWallRenderer.render(160, 90, 1_000L, "starfield", parsed, FeedSnapshot())
+        val s2 = StandaloneWallRenderer.render(160, 90, 2_500L, "starfield", parsed, FeedSnapshot())
+        assertFalse(s1.contentEquals(s2))
     }
 }

@@ -3,7 +3,8 @@ package com.oregonradiocompany.orcpixelstv.model
 enum class LedStyle(val id: String, val label: String, val shaderMode: Int) {
     ROUND_LED("round_led", "Round LED + Bloom", 0),
     DIFFUSED_SQUARE("diffused_square", "Diffused Acrylic", 1),
-    CRISP_PIXEL("crisp_pixel", "Crisp Pixel Art", 2);
+    CRISP_PIXEL("crisp_pixel", "Crisp Pixel Art", 2),
+    HUB75_SMD("hub75_smd", "HUB75 Fine Matrix", 3);
 
     companion object {
         fun fromId(id: String?): LedStyle = entries.firstOrNull { it.id == id } ?: ROUND_LED
@@ -47,4 +48,6 @@ data class TvUiState(
     val standaloneFeedLabel: String = "Clock Wall",
     val syncedFeedCount: Int = 5,
     val mode: String = "standalone",
+    val rotationPaused: Boolean = false,
+    val hudNotice: String = "",
 )

@@ -107,8 +107,9 @@ class TvLanServer(
                     put("oled_shift", st.oledShiftEnabled)
                     put("power", st.powerOn)
                     put("paired", vault.isPaired())
-                    put("version", "0.2.0")
+                    put("version", "0.3.0")
                     put("mode", st.mode)
+                    put("rotation_paused", st.rotationPaused)
                     put("standalone_feed", st.standaloneFeedLabel)
                     put("standalone_feeds", JSONArray(getSyncedFeeds()))
                 }

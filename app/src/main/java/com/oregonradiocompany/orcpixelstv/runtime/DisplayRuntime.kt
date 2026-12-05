@@ -42,6 +42,11 @@ class DisplayRuntime private constructor(context: Context) {
     @Volatile
     private var feedSwitchedAtMs = System.currentTimeMillis()
 
+    @Volatile
+    private var rotationPaused = false
+
+    private val hudSeq = AtomicLong(0L)
+
     private val _state = MutableStateFlow(
         TvUiState(
             ledStyle = vault.getLedStyle(),
@@ -114,6 +119,7 @@ class DisplayRuntime private constructor(context: Context) {
         }
         scope.launch {
             while (true) {
+                var loopDelayMs = 1000L
                 val now = System.currentTimeMillis()
                 val st = _state.value
                 val ip = TvLanServer.localLanIp()
@@ -147,13 +153,18 @@ class DisplayRuntime private constructor(context: Context) {
                         val feeds = cfg.feeds
                         val rotateMs = cfg.rotateSeconds * 1000L
                         val elapsed = (now - feedSwitchedAtMs).coerceAtLeast(0L)
-                        if (elapsed >= rotateMs && feeds.size > 1) {
+                        if (!rotationPaused && elapsed >= rotateMs && feeds.size > 1) {
                             feedIndex = (feedIndex + 1) % feeds.size
                             feedSwitchedAtMs = now
                         }
                         val idx = ((feedIndex % feeds.size) + feeds.size) % feeds.size
                         val feedId = feeds[idx]
-                        val frac = ((now - feedSwitchedAtMs).coerceAtLeast(0L).toFloat() / rotateMs.toFloat()).coerceIn(0f, 1f)
+                        val frac = if (rotationPaused) {
+                            1f
+                        } else {
+                            ((now - feedSwitchedAtMs).coerceAtLeast(0L).toFloat() / rotateMs.toFloat()).coerceIn(0f, 1f)
+                        }
+                        val animated = StandaloneWallRenderer.isAnimatedFeed(feedId)
                         val rgb = StandaloneWallRenderer.render(
                             width = preset.width,
                             height = preset.height,
@@ -168,15 +179,17 @@ class DisplayRuntime private constructor(context: Context) {
                             it.copy(
                                 frameWidth = preset.width,
                                 frameHeight = preset.height,
-                                fps = 1f,
+                                fps = if (animated) 15f else 1f,
                                 mode = "standalone",
                                 standaloneFeedLabel = SyncedSettings.feedTitle(feedId),
                                 syncedFeedCount = feeds.size,
+                                rotationPaused = rotationPaused,
                             )
                         }
+                        if (animated) loopDelayMs = 66L
                     }
                 }
-                delay(1000L)
+                delay(loopDelayMs)
             }
         }
     }
@@ -241,7 +254,33 @@ class DisplayRuntime private constructor(context: Context) {
         feedIndex = ((feedIndex + delta) % feeds.size + feeds.size) % feeds.size
         feedSwitchedAtMs = System.currentTimeMillis()
         val feedId = feeds[feedIndex]
-        _state.update { it.copy(standaloneFeedLabel = SyncedSettings.feedTitle(feedId)) }
+        val title = SyncedSettings.feedTitle(feedId)
+        _state.update { it.copy(standaloneFeedLabel = title) }
+        showHudNotice("Feed: $title")
+    }
+
+    fun toggleRotationPause() {
+        rotationPaused = !rotationPaused
+        feedSwitchedAtMs = System.currentTimeMillis()
+        _state.update { it.copy(rotationPaused = rotationPaused) }
+        showHudNotice(if (rotationPaused) "Feeds Paused" else "Feeds Resumed")
+    }
+
+    fun adjustBrightness(delta: Int) {
+        val next = (_state.value.brightness + delta).coerceIn(10, 100)
+        applyConfig(brightness = next)
+        showHudNotice("Brightness $next%")
+    }
+
+    fun showHudNotice(msg: String) {
+        val seq = hudSeq.incrementAndGet()
+        _state.update { it.copy(hudNotice = msg) }
+        scope.launch {
+            delay(2500L)
+            if (hudSeq.get() == seq) {
+                _state.update { it.copy(hudNotice = "") }
+            }
+        }
     }
 
     fun unpair() {

@@ -14,6 +14,7 @@ import javax.microedition.khronos.opengles.GL10
 class LedMatrixRenderer : GLSurfaceView.Renderer {
 
     private val pendingFrame = AtomicReference<PixelFrame?>(null)
+    private val lastFrame = AtomicReference<PixelFrame?>(null)
 
     @Volatile
     var ledStyle: LedStyle = LedStyle.ROUND_LED
@@ -60,11 +61,17 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
         }
 
     fun submitFrame(frame: PixelFrame) {
+        lastFrame.set(frame)
         pendingFrame.set(frame)
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         GLES20.glClearColor(0f, 0f, 0f, 1f)
+        texW = 0
+        texH = 0
+        if (pendingFrame.get() == null) {
+            lastFrame.get()?.let { pendingFrame.compareAndSet(null, it) }
+        }
         programId = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         uTexLoc = GLES20.glGetUniformLocation(programId, "uTex")
         uGridSizeLoc = GLES20.glGetUniformLocation(programId, "uGridSize")
@@ -251,6 +258,19 @@ void main() {
 
     if (uStyle == 2) {
         gl_FragColor = vec4(col * uBrightness, 1.0);
+        return;
+    }
+
+    if (uStyle == 3) {
+        vec2 q = abs(f) - vec2(0.41);
+        float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+        float mask = 1.0 - smoothstep(0.0, 0.04, d);
+        float core = 1.0 - smoothstep(0.0, 0.36, length(f));
+        vec3 offSmd = vec3(0.032, 0.036, 0.042);
+        vec3 litSmd = col * (0.92 + 0.30 * core);
+        vec3 base = mix(offSmd, litSmd, step(0.02, max(col.r, max(col.g, col.b))));
+        vec3 grille = vec3(0.008, 0.009, 0.011);
+        gl_FragColor = vec4(clamp(mix(grille, base, mask) * uBrightness, 0.0, 1.0), 1.0);
         return;
     }
 

@@ -4,9 +4,13 @@ import com.oregonradiocompany.orcpixelstv.model.SyncedSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object StandaloneWallRenderer {
+
+    fun isAnimatedFeed(feedId: String): Boolean = feedId == "aurora" || feedId == "starfield"
 
     fun render(
         width: Int,
@@ -42,6 +46,8 @@ object StandaloneWallRenderer {
             "solar" -> renderSolar(c, topY, bodyH, snap.solar)
             "crypto" -> renderCrypto(c, topY, bodyH, snap.crypto)
             "iss" -> renderIss(c, topY, bodyH, nowMs, snap.iss)
+            "aurora" -> renderAurora(c, topY, bodyH, nowMs)
+            "starfield" -> renderStarfield(c, topY, bodyH, nowMs)
             "github" -> renderGithub(c, topY, bodyH, settings, snap.github)
             else -> renderClockWall(c, topY, bodyH, nowMs, settings, snap)
         }
@@ -240,6 +246,63 @@ object StandaloneWallRenderer {
         val scale = if (c.width >= 120) 2 else 1
         c.drawText(4, topY + 16, "REPOS ${gh.repos}", 110, 225, 255, scale)
         c.drawText(4, topY + 16 + 7 * scale + 6, "STARS *${gh.stars}", 255, 210, 70, scale)
+    }
+
+    private fun renderAurora(c: PixelCanvas, topY: Int, bodyH: Int, nowMs: Long) {
+        val t = (nowMs % 600_000L) / 1000.0
+        val yEnd = topY + bodyH
+        for (y in topY until yEnd) {
+            val ny = (y - topY).toDouble() / bodyH.coerceAtLeast(1)
+            for (x in 0 until c.width) {
+                val nx = x.toDouble() / c.width.coerceAtLeast(1)
+                val w1 = 0.36 + 0.16 * sin(nx * 5.2 + t * 0.9) + 0.08 * cos(nx * 11.0 - t * 1.4)
+                val w2 = 0.56 + 0.14 * cos(nx * 4.1 - t * 0.7) + 0.07 * sin(nx * 9.3 + t * 1.1)
+                val d1 = kotlin.math.abs(ny - w1)
+                val d2 = kotlin.math.abs(ny - w2)
+                val b1 = (1.0 - (d1 * 4.5)).coerceIn(0.0, 1.0)
+                val b2 = (1.0 - (d2 * 5.0)).coerceIn(0.0, 1.0)
+                val r = (4 + 28 * b2 + 42 * b2 * b2).roundToInt()
+                val g = (8 + 205 * b1 + 65 * b2).roundToInt()
+                val b = (18 + 115 * b1 + 195 * b2).roundToInt()
+                c.setPixel(x, y, r, g, b)
+            }
+        }
+        // Subtle twinkling stars in upper sky
+        for (i in 0 until 22) {
+            val sx = ((i * 73 + 17) % c.width)
+            val sy = topY + ((i * 29 + 5) % (bodyH / 2).coerceAtLeast(4))
+            val tw = 0.55 + 0.45 * sin(t * 2.1 + i * 1.7)
+            val v = (140 * tw).roundToInt()
+            c.setPixel(sx, sy, v, v + 15, (v + 35).coerceAtMost(255))
+        }
+    }
+
+    private fun renderStarfield(c: PixelCanvas, topY: Int, bodyH: Int, nowMs: Long) {
+        c.fillRect(0, topY, c.width, bodyH, 2, 4, 9)
+        val t = (nowMs % 600_000L) / 1000.0
+        val cx = c.width / 2.0
+        val cy = topY + bodyH / 2.0
+        val halfW = (c.width / 2.0).coerceAtLeast(8.0)
+        val halfH = (bodyH / 2.0).coerceAtLeast(8.0)
+        for (i in 0 until 64) {
+            val angle = i * 2.399963
+            val dirX = cos(angle)
+            val dirY = sin(angle)
+            val speed = 0.28 + (i % 5) * 0.08
+            val phase = ((i * 0.173) + t * speed) % 1.0
+            val z = 1.0 - phase
+            val proj = 0.18 / z.coerceAtLeast(0.08)
+            val sx = (cx + dirX * halfW * proj).roundToInt()
+            val sy = (cy + dirY * halfH * proj).roundToInt()
+            if (sx in 0 until c.width && sy in topY until (topY + bodyH)) {
+                val bright = (phase * 235.0 + 20.0).roundToInt().coerceIn(20, 255)
+                val cyanTint = if (i % 3 == 0) 255 else bright
+                c.setPixel(sx, sy, bright, bright, cyanTint)
+                if (phase > 0.72) {
+                    c.setPixel(sx + 1, sy, bright / 2, bright / 2, cyanTint / 2)
+                }
+            }
+        }
     }
 
     private fun drawTile(c: PixelCanvas, x: Int, y: Int, w: Int, h: Int, r: Int, g: Int, b: Int) {
