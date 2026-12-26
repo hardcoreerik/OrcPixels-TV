@@ -80,9 +80,16 @@ object StandaloneWallRenderer {
 
             val clockScale = if (splitX >= 100) 3 else 2
             val cy = topY + (bodyH / 2 - (7 * clockScale) / 2 - 7).coerceAtLeast(3)
-            c.drawTextCentered(cy, hhmm, 255, 236, 190, clockScale, centerX = splitX / 2)
-            if (amPm.isNotEmpty()) {
-                c.drawText(splitX - 16, cy, amPm, 130, 180, 150, 1)
+            // Centre the time and its AM/PM together so the suffix never overlaps the last digit.
+            val timeW = c.textWidth(hhmm, clockScale)
+            val amW = if (amPm.isNotEmpty()) c.textWidth(amPm, 1) + 3 else 0
+            if (amW > 0 && timeW + amW <= splitX - 4) {
+                val x0 = ((splitX - timeW - amW) / 2).coerceAtLeast(1)
+                c.drawText(x0, cy, hhmm, 255, 236, 190, clockScale)
+                c.drawText(x0 + timeW + 3, cy + 7 * clockScale - 7, amPm, 130, 180, 150, 1)
+            } else {
+                c.drawTextCentered(cy, hhmm, 255, 236, 190, clockScale, centerX = splitX / 2)
+                if (amPm.isNotEmpty()) c.drawText(splitX - 16, cy, amPm, 130, 180, 150, 1)
             }
             val barY = cy + 7 * clockScale + 4
             c.drawProgressBar(5, barY, splitX - 10, 2, sec / 59f, 40, 210, 90)

@@ -170,6 +170,10 @@ class MainActivity : ComponentActivity() {
                             touch()
                             runtime.setLaunchOnBoot(!state.launchOnBoot)
                         },
+                        onToggleMode = {
+                            touch()
+                            runtime.toggleDisplayMode()
+                        },
                         onClose = { showOverlay = false },
                     )
                 }
@@ -244,6 +248,7 @@ private fun TvOverlayCard(
     onGapDelta: (Float) -> Unit,
     onToggleStats: () -> Unit,
     onToggleBoot: () -> Unit,
+    onToggleMode: () -> Unit,
     onClose: () -> Unit,
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -274,8 +279,8 @@ private fun TvOverlayCard(
                 text = "${state.localIp}:${state.port}  |  ${state.frameWidth}x${state.frameHeight}  |  " +
                     when {
                         state.mode == "lan" && state.lanConnected -> "LAN LIVE (${state.fps.toInt()} fps)"
-                        state.paired -> "STANDALONE: ${state.standaloneFeedLabel}"
-                        else -> "PAIRING MODE"
+                        state.mode == "pairing" -> "PAIRING MODE"
+                        else -> "STANDALONE: ${state.standaloneFeedLabel}"
                     },
                 color = Color(0xFF9AC8B0),
                 fontSize = 14.sp,
@@ -286,10 +291,10 @@ private fun TvOverlayCard(
         Spacer(modifier = Modifier.height(10.dp))
 
         Text(
-            text = if (state.paired) {
-                "Paired with OrcPixels PC  (New Pair PIN: ${state.pin})"
+            text = "Setup page: http://${state.localIp}:${state.port}/setup   PIN ${state.pin}\n" + if (state.paired) {
+                "Paired with OrcPixels PC (a new PC pairing also uses this PIN)"
             } else {
-                "Not paired — In OrcPixels Web UI add Android TV ${state.localIp}:${state.port} with PIN ${state.pin}"
+                "No PC paired. To pair one, add Android TV ${state.localIp}:${state.port} with this PIN in the OrcPixels web UI"
             },
             color = Color(0xFFFFD166),
             fontSize = 14.sp,
@@ -335,15 +340,15 @@ private fun TvOverlayCard(
                 text = "New PIN",
                 onClick = onNewPin,
             )
+            TvBtn(
+                text = "Next Screen",
+                onClick = onNextFeed,
+            )
+            TvBtn(
+                text = if (state.rotationPaused) "Resume" else "Pause",
+                onClick = onTogglePause,
+            )
             if (state.paired) {
-                TvBtn(
-                    text = "Next Feed",
-                    onClick = onNextFeed,
-                )
-                TvBtn(
-                    text = if (state.rotationPaused) "Resume Feeds" else "Pause Feeds",
-                    onClick = onTogglePause,
-                )
                 TvBtn(
                     text = "Unpair",
                     onClick = onUnpair,
@@ -368,6 +373,10 @@ private fun TvOverlayCard(
             TvBtn(
                 text = "Stats: ${if (state.statsOverlay) "ON" else "OFF"}",
                 onClick = onToggleStats,
+            )
+            TvBtn(
+                text = "Mode: ${if (state.displayMode == "lan") "PC (LAN)" else "Standalone"}",
+                onClick = onToggleMode,
             )
             TvBtn(
                 text = "Start on boot: ${if (state.launchOnBoot) "ON" else "OFF"}",

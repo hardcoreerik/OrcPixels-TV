@@ -52,8 +52,10 @@ class TvVault(context: Context) {
         return currentPin
     }
 
-    fun verifyAndPair(candidatePin: String, nowMs: Long = System.currentTimeMillis()): String? {
-        if (nowMs < lockedUntilMs) return null
+    /** Checks the on-screen PIN with the shared lockout (5 wrong PINs lock for 30 s). 0 ok, 1 wrong, 2 locked. */
+    @Synchronized
+    fun checkPin(candidatePin: String, nowMs: Long = System.currentTimeMillis()): Int {
+        if (nowMs < lockedUntilMs) return PIN_LOCKED
         val ok = MessageDigest.isEqual(
             candidatePin.trim().toByteArray(Charsets.UTF_8),
             currentPin.toByteArray(Charsets.UTF_8),
@@ -64,17 +66,51 @@ class TvVault(context: Context) {
                 lockedUntilMs = nowMs + 30_000L
                 failedAttempts = 0
             }
-            return null
+            return PIN_WRONG
         }
         failedAttempts = 0
         lockedUntilMs = 0L
+        currentPin = generatePin()   // one PIN, one use (PC pairing or a setup-page login)
+        return PIN_OK
+    }
+
+    fun verifyAndPair(candidatePin: String, nowMs: Long = System.currentTimeMillis()): String? {
+        if (checkPin(candidatePin, nowMs) != PIN_OK) return null
         val raw = ByteArray(24)
         rng.nextBytes(raw)
         val token = Base64.encodeToString(raw, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
         prefs.edit().putString(KEY_TOKEN_ENC, encryptString(token)).apply()
-        currentPin = generatePin()
         return token
     }
+
+    /** standalone (default) or lan. */
+    fun getDisplayMode(): String = prefs.getString(KEY_DISPLAY_MODE, MODE_STANDALONE).let {
+        if (it == MODE_LAN) MODE_LAN else MODE_STANDALONE
+    }
+    fun setDisplayMode(mode: String) = prefs.edit().putString(KEY_DISPLAY_MODE, if (mode == MODE_LAN) MODE_LAN else MODE_STANDALONE).apply()
+
+    fun getPlaylistJson(): String? = prefs.getString(KEY_PLAYLIST, null)
+    fun setPlaylistJson(json: String) = prefs.edit().putString(KEY_PLAYLIST, json).apply()
+
+    /**
+     * Account / token slots for later phases (set from the setup page, never from the repo). Values are
+     * AES-GCM encrypted with the Android Keystore key, never returned by any API, and the app has backups off.
+     */
+    fun hasSecret(slot: String): Boolean = SecretSlots.isAllowed(slot) && prefs.contains(KEY_SECRET_PREFIX + slot)
+
+    fun putSecret(slot: String, value: String): Boolean {
+        if (!SecretSlots.isAllowed(slot) || value.isBlank() || value.length > 4096) return false
+        prefs.edit().putString(KEY_SECRET_PREFIX + slot, encryptString(value.trim())).apply()
+        return true
+    }
+
+    fun clearSecret(slot: String) {
+        prefs.edit().remove(KEY_SECRET_PREFIX + slot).apply()
+    }
+
+    /** For feeds on the TV only; never send this to the network except to the service it belongs to. */
+    internal fun readSecret(slot: String): String? =
+        if (SecretSlots.isAllowed(slot)) decryptString(prefs.getString(KEY_SECRET_PREFIX + slot, null)) else null
 
     fun unpair() {
         prefs.edit().remove(KEY_TOKEN_ENC).apply()
@@ -182,5 +218,19 @@ class TvVault(context: Context) {
         private const val KEY_DOT_UNLIT = "dot_unlit"
         private const val KEY_STATS_OVERLAY = "stats_overlay"
         private const val KEY_LAUNCH_ON_BOOT = "launch_on_boot"
+        private const val KEY_DISPLAY_MODE = "display_mode"
+        private const val KEY_PLAYLIST = "playlist_json"
+        private const val KEY_SECRET_PREFIX = "secret_"
+        const val MODE_STANDALONE = "standalone"
+        const val MODE_LAN = "lan"
+        const val PIN_OK = 0
+        const val PIN_WRONG = 1
+        const val PIN_LOCKED = 2
     }
+}
+
+/** Which secret slots exist. Empty in 0.5.0: the structure is here, the token fields come in a later phase. */
+object SecretSlots {
+    val ALLOWED: List<String> = emptyList()
+    fun isAllowed(slot: String): Boolean = slot in ALLOWED
 }

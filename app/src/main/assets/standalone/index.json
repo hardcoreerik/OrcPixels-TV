@@ -1,0 +1,777 @@
+{
+ "schema": 1,
+ "presets": [
+  {
+   "id": "orcpixels_splash",
+   "title": "orcpixels_splash",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_orc",
+   "title": "orcsdr_orc",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style01",
+   "title": "Waterfall word (down)",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style02",
+   "title": "Icon + wordmark + waterfall",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style03",
+   "title": "Spectrum with peak-hold",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style04",
+   "title": "Scan cursor sweep",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style05",
+   "title": "Big wordmark pulse",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style06",
+   "title": "Matrix rain reveal",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style07",
+   "title": "Ice waterfall word (up)",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style08",
+   "title": "Retro scope trace",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style09",
+   "title": "S-meter bounce",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_style10",
+   "title": "Panadapter + waterfall",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave",
+   "title": "orcsdr_wave",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small",
+   "title": "orcsdr_wave_small",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small_anim",
+   "title": "orcsdr_wave_small_anim",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small_anim_v1",
+   "title": "orcsdr_wave_small_anim_v1",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small_anim_v2",
+   "title": "orcsdr_wave_small_anim_v2",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small_v1",
+   "title": "orcsdr_wave_small_v1",
+   "family": "preset"
+  },
+  {
+   "id": "orcsdr_wave_small_v2",
+   "title": "orcsdr_wave_small_v2",
+   "family": "preset"
+  },
+  {
+   "id": "p_amb_aurora",
+   "title": "Lime aurora",
+   "family": "amb"
+  },
+  {
+   "id": "p_amb_heartbeat",
+   "title": "RF heartbeat",
+   "family": "amb"
+  },
+  {
+   "id": "p_amb_lissajous",
+   "title": "Lissajous",
+   "family": "amb"
+  },
+  {
+   "id": "p_amb_plasma",
+   "title": "Brand plasma",
+   "family": "amb"
+  },
+  {
+   "id": "p_amb_starfield",
+   "title": "Starfield",
+   "family": "amb"
+  },
+  {
+   "id": "p_code_claude",
+   "title": "Claude spark",
+   "family": "code"
+  },
+  {
+   "id": "p_code_codex",
+   "title": "Codex thinking",
+   "family": "code"
+  },
+  {
+   "id": "p_code_compiling",
+   "title": "Compiling",
+   "family": "code"
+  },
+  {
+   "id": "p_code_deploy",
+   "title": "Deploy to edge",
+   "family": "code"
+  },
+  {
+   "id": "p_code_gitmerge",
+   "title": "Git merge",
+   "family": "code"
+  },
+  {
+   "id": "p_code_grok",
+   "title": "Grok orbit",
+   "family": "code"
+  },
+  {
+   "id": "p_code_llm",
+   "title": "Local LLM tokens",
+   "family": "code"
+  },
+  {
+   "id": "p_code_tests_fail",
+   "title": "Tests fail",
+   "family": "code"
+  },
+  {
+   "id": "p_code_tests_pass",
+   "title": "Tests pass",
+   "family": "code"
+  },
+  {
+   "id": "p_hw_antenna",
+   "title": "Antenna",
+   "family": "hw"
+  },
+  {
+   "id": "p_hw_esp32p4",
+   "title": "ESP32-P4 chip",
+   "family": "hw"
+  },
+  {
+   "id": "p_hw_pcb",
+   "title": "PCB traces",
+   "family": "hw"
+  },
+  {
+   "id": "p_hw_tab5",
+   "title": "Tab5 SDR",
+   "family": "hw"
+  },
+  {
+   "id": "p_hw_uart",
+   "title": "UART bits",
+   "family": "hw"
+  },
+  {
+   "id": "p_orc_advisor",
+   "title": "Warchief's Advisor",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_banner",
+   "title": "Warband banner",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_drums",
+   "title": "War drums",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_eyes",
+   "title": "Warchief's gaze",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_forge",
+   "title": "Orc forge",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_horn",
+   "title": "War horn",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_march",
+   "title": "Warband march",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_runes",
+   "title": "Orcish Tongue",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_torches",
+   "title": "Torch-lit hall",
+   "family": "orc"
+  },
+  {
+   "id": "p_orc_tusks",
+   "title": "Stay Orc",
+   "family": "orc"
+  },
+  {
+   "id": "p_orco_acronym",
+   "title": "ORC = Oregon Radio Company",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_badge",
+   "title": "Est. badge",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_cities",
+   "title": "ORC network map",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_coast",
+   "title": "Pacific coast signal",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_columbia",
+   "title": "Columbia data river",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_crater",
+   "title": "Crater Lake ripple",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_dial",
+   "title": "Frequency dial",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_dongle",
+   "title": "SDR dongle",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_eq",
+   "title": "Equalizer wordmark",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_firs",
+   "title": "Douglas fir antennas",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_glitch",
+   "title": "QR glitch resolve",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_logospin",
+   "title": "Logo coin spin",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_marquee",
+   "title": "OREGON RADIO CO marquee",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_mascot",
+   "title": "Orc mascot",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_morse",
+   "title": "Morse ORC",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_mthood",
+   "title": "Mt Hood broadcast",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_neon",
+   "title": "OPEN / ON AIR neon",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_night",
+   "title": "Night broadcast",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_printer",
+   "title": "3D print ORC",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_radar",
+   "title": "Radar sweep",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_rain",
+   "title": "Rain or shine",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_satellite",
+   "title": "Satellite pass",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_scope",
+   "title": "Oscilloscope Lissajous",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_sunset",
+   "title": "Pacific sunset AM",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_terminal",
+   "title": "TheOrc.dev terminal",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_tower",
+   "title": "Broadcast tower",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_tracer",
+   "title": "Border tracer",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_tube",
+   "title": "Tube radio glow",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_waterfall",
+   "title": "Oregon waterfall",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_orco_wireframe",
+   "title": "Oregon wireframe",
+   "family": "orc_co"
+  },
+  {
+   "id": "p_proj_beamforge",
+   "title": "BeamForge",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_esprtlsdr",
+   "title": "esp-rtl-sdr",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_neondrive",
+   "title": "NEONDRIVE",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_orclink",
+   "title": "OrcLink",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_orcmaps",
+   "title": "OrcMaps",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_orcmesh",
+   "title": "OrcMesh",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_theorc",
+   "title": "TheOrc",
+   "family": "proj"
+  },
+  {
+   "id": "p_proj_visualizer",
+   "title": "TheVisualizer",
+   "family": "proj"
+  },
+  {
+   "id": "p_rf_adsb",
+   "title": "ADS-B radar",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_airband",
+   "title": "Airband AM",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_bandscan",
+   "title": "Band scanner",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_fmrds",
+   "title": "FM RDS ticker",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_iq",
+   "title": "IQ constellation",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_lora",
+   "title": "LoRa chirps",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_m5dial",
+   "title": "M5Dial VFO",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_multirate",
+   "title": "DSP multirate",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_p25",
+   "title": "P25 trunking",
+   "family": "rf"
+  },
+  {
+   "id": "p_rf_smeter",
+   "title": "Analog S-meter",
+   "family": "rf"
+  },
+  {
+   "id": "p_sig_aprs",
+   "title": "APRS decode",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_beacon",
+   "title": "Transmitter beacon",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_foxhunt",
+   "title": "Fox hunt",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_hophop",
+   "title": "Frequency hopping",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_jamstorm",
+   "title": "Jamming storm",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_modwave",
+   "title": "Modulation waveform",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_satuplink",
+   "title": "Satellite uplink",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_spectrum",
+   "title": "Spectrum analyzer",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_syncgrid",
+   "title": "Digital sync grid",
+   "family": "rf_sig"
+  },
+  {
+   "id": "p_sig_tuner",
+   "title": "Analog tuner",
+   "family": "rf_sig"
+  }
+ ],
+ "loops": [
+  {
+   "id": "tv_16x9_aurora",
+   "title": "Widescreen Aurora Borealis",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 28,
+   "loop_ms": 2520
+  },
+  {
+   "id": "tv_16x9_starfield",
+   "title": "Deep Space Warp 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 1920
+  },
+  {
+   "id": "tv_16x9_matrix",
+   "title": "Matrix Rain 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2040
+  },
+  {
+   "id": "tv_16x9_plasma",
+   "title": "Neon Plasma Wave 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2160
+  },
+  {
+   "id": "tv_16x9_synthwave",
+   "title": "Outrun Sunset 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2040
+  },
+  {
+   "id": "tv_16x9_fireplace",
+   "title": "Pixel Hearth 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2040
+  },
+  {
+   "id": "tv_16x9_spectrum",
+   "title": "Hi-Fi Spectrum 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2040
+  },
+  {
+   "id": "tv_16x9_waterfall",
+   "title": "RF Waterfall 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2160
+  },
+  {
+   "id": "tv_16x9_radar",
+   "title": "Panoramic Radar 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 28,
+   "loop_ms": 2380
+  },
+  {
+   "id": "tv_16x9_ocean",
+   "title": "Moonlit Ocean 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2280
+  },
+  {
+   "id": "tv_16x9_cybercity",
+   "title": "Cyberpunk Skyline 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2160
+  },
+  {
+   "id": "tv_16x9_lava",
+   "title": "Lava Flow 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2280
+  },
+  {
+   "id": "tv_16x9_orco_flagship",
+   "title": "Oregon Radio Co. 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2160
+  },
+  {
+   "id": "tv_16x9_solar_horizon",
+   "title": "Orbital Sunrise 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 28,
+   "loop_ms": 2520
+  },
+  {
+   "id": "tv_16x9_rain_window",
+   "title": "Neon Rain 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 2040
+  },
+  {
+   "id": "tv_16x9_warp_tunnel",
+   "title": "Hyperspace Tunnel 16:9",
+   "kind": "tv_native",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 24,
+   "loop_ms": 1920
+  },
+  {
+   "id": "adaptive_adsb_radar",
+   "title": "ADS-B radar",
+   "kind": "scene",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 60,
+   "loop_ms": 6000
+  },
+  {
+   "id": "adaptive_orcsdr_waterfall",
+   "title": "OrcSDR waterfall",
+   "kind": "scene",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 48,
+   "loop_ms": 4800
+  },
+  {
+   "id": "adaptive_ticker",
+   "title": "Markets ticker",
+   "kind": "scene",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 60,
+   "loop_ms": 4800
+  },
+  {
+   "id": "adaptive_orc_marquee",
+   "title": "Oregon Radio Co",
+   "kind": "scene",
+   "sizes": [
+    "128x72",
+    "160x90",
+    "192x108"
+   ],
+   "frames": 48,
+   "loop_ms": 4800
+  }
+ ]
+}

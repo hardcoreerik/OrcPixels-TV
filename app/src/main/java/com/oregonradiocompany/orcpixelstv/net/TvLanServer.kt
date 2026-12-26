@@ -8,6 +8,7 @@ import com.oregonradiocompany.orcpixelstv.model.FrameBufferRing
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
 import com.oregonradiocompany.orcpixelstv.model.RenderStats
 import com.oregonradiocompany.orcpixelstv.model.TvUiState
+import com.oregonradiocompany.orcpixelstv.setup.SetupApi
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
@@ -41,6 +42,7 @@ class TvLanServer(
     private val onRenderStyle: (JSONObject) -> Unit = {},
     private val onStatsOverlay: (Boolean) -> Unit = {},
     private val onLaunchOnBoot: (Boolean) -> Unit = {},
+    private val setupApi: SetupApi? = null,
 ) {
     private val wsClients = AtomicInteger(0)
     private val running = AtomicBoolean(false)
@@ -139,6 +141,8 @@ class TvLanServer(
                     put("rotation_paused", st.rotationPaused)
                     put("standalone_feed", st.standaloneFeedLabel)
                     put("standalone_feeds", JSONArray(getSyncedFeeds()))
+                    put("display_mode", st.displayMode)
+                    put("setup_path", "/setup")
                 }
                 sendJson(output, 200, json.toString())
                 return
@@ -171,6 +175,20 @@ class TvLanServer(
                     put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
                 }
                 sendJson(output, 200, resp.toString())
+                return
+            }
+
+            // Setup page + API (own PIN login / session tokens, or the PC token); see SetupApi.
+            val setup = setupApi
+            if (setup != null && setup.handles(path)) {
+                val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 262_144) ?: 0
+                val body = if (len > 0) FrameProtocol.readExact(input, len).toString(Charsets.UTF_8) else ""
+                val resp = try {
+                    setup.handle(method, path, headers, body)
+                } catch (e: Exception) {
+                    SetupApi.Response.err(500, "Setup error")
+                }
+                sendRaw(output, resp.code, resp.contentType, resp.body)
                 return
             }
 
@@ -403,6 +421,32 @@ class TvLanServer(
             }
         }
         return out
+    }
+
+    private fun sendRaw(output: OutputStream, code: Int, contentType: String, bytes: ByteArray) {
+        val reason = when (code) {
+            200 -> "OK"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            429 -> "Too Many Requests"
+            else -> "Error"
+        }
+        val hdr = StringBuilder()
+            .append("HTTP/1.1 ").append(code).append(' ').append(reason).append("\r\n")
+            .append("Content-Type: ").append(contentType).append("\r\n")
+            .append("Content-Length: ").append(bytes.size).append("\r\n")
+            .append("Cache-Control: no-store\r\n")
+            .append("X-Content-Type-Options: nosniff\r\n")
+            .append("X-Frame-Options: DENY\r\n")
+            .append("Referrer-Policy: no-referrer\r\n")
+            .append("Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'\r\n")
+            .append("Connection: close\r\n\r\n")
+        output.write(hdr.toString().toByteArray(Charsets.US_ASCII))
+        output.write(bytes)
+        output.flush()
     }
 
     private fun sendJson(output: OutputStream, code: Int, body: String) {

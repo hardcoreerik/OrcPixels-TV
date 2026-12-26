@@ -113,7 +113,7 @@ class StandaloneFeedFetcher {
         }
     }
 
-    private fun fetchWeather(s: SyncedSettings, nowMs: Long): WeatherData? {
+    internal fun fetchWeather(s: SyncedSettings, nowMs: Long): WeatherData? {
         val unitParam = if (s.tempUnit == "C") "celsius" else "fahrenheit"
         val url = "https://api.open-meteo.com/v1/forecast" +
             "?latitude=${s.weatherLat}&longitude=${s.weatherLon}" +
@@ -157,7 +157,7 @@ class StandaloneFeedFetcher {
         }
     }
 
-    private fun fetchSolar(nowMs: Long): SolarData? {
+    internal fun fetchSolar(nowMs: Long): SolarData? {
         val fluxRaw = httpGet("https://services.swpc.noaa.gov/products/summary/10cm-flux.json") ?: return null
         val kpRaw = httpGet("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json") ?: return null
         return try {
@@ -191,7 +191,7 @@ class StandaloneFeedFetcher {
         }
     }
 
-    private fun fetchCrypto(coins: List<String>, nowMs: Long): CryptoData? {
+    internal fun fetchCrypto(coins: List<String>, nowMs: Long): CryptoData? {
         val ids = URLEncoder.encode(coins.joinToString(","), "UTF-8")
         val url = "https://api.coingecko.com/api/v3/simple/price?ids=$ids&vs_currencies=usd&include_24hr_change=true"
         val raw = httpGet(url) ?: return null
@@ -211,7 +211,7 @@ class StandaloneFeedFetcher {
         }
     }
 
-    private fun fetchIss(nowMs: Long): IssData? {
+    internal fun fetchIss(nowMs: Long): IssData? {
         val raw = httpGet("https://api.wheretheiss.at/v1/satellites/25544") ?: return null
         return try {
             val obj = JSONObject(raw)
@@ -228,7 +228,7 @@ class StandaloneFeedFetcher {
         }
     }
 
-    private fun fetchGithub(user: String, token: String, nowMs: Long): GithubData? {
+    internal fun fetchGithub(user: String, token: String, nowMs: Long): GithubData? {
         val encUser = URLEncoder.encode(user, "UTF-8")
         val headers = if (token.isNotBlank()) mapOf("Authorization" to "Bearer $token") else emptyMap()
         val raw = httpGet("https://api.github.com/users/$encUser/repos?per_page=100", headers) ?: return null

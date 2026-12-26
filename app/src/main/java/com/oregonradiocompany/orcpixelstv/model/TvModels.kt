@@ -61,4 +61,7 @@ data class TvUiState(
     val statsOverlay: Boolean = false,
     val launchOnBoot: Boolean = false,
     val stats: StatsSnapshot = StatsSnapshot(),
+    /** standalone (default, the TV's own rotation) or lan (PC-fed, rotation when the PC is quiet). */
+    val displayMode: String = "standalone",
+    val currentScreen: String = "",
 )

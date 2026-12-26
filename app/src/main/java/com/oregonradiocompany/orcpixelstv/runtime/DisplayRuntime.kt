@@ -2,10 +2,15 @@ package com.oregonradiocompany.orcpixelstv.runtime
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import androidx.core.content.ContextCompat
 import com.oregonradiocompany.orcpixelstv.BuildConfig
 import com.oregonradiocompany.orcpixelstv.KeepAliveService
+import com.oregonradiocompany.orcpixelstv.content.AndroidAssetSource
+import com.oregonradiocompany.orcpixelstv.content.ContentLibrary
+import com.oregonradiocompany.orcpixelstv.data.SecretSlots
 import com.oregonradiocompany.orcpixelstv.data.TvVault
+import com.oregonradiocompany.orcpixelstv.feeds.StandaloneFeeds
 import com.oregonradiocompany.orcpixelstv.gl.LedMatrixRenderer
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
@@ -17,8 +22,14 @@ import com.oregonradiocompany.orcpixelstv.model.TvUiState
 import com.oregonradiocompany.orcpixelstv.net.MdnsAdvertiser
 import com.oregonradiocompany.orcpixelstv.net.TvLanServer
 import com.oregonradiocompany.orcpixelstv.offline.OfflineClockRenderer
-import com.oregonradiocompany.orcpixelstv.offline.StandaloneFeedFetcher
-import com.oregonradiocompany.orcpixelstv.offline.StandaloneWallRenderer
+import com.oregonradiocompany.orcpixelstv.rotation.Playlist
+import com.oregonradiocompany.orcpixelstv.rotation.Rotation
+import com.oregonradiocompany.orcpixelstv.screens.LiveScreen
+import com.oregonradiocompany.orcpixelstv.screens.RenderCtx
+import com.oregonradiocompany.orcpixelstv.screens.ScreenInfo
+import com.oregonradiocompany.orcpixelstv.screens.ScreenRegistry
+import com.oregonradiocompany.orcpixelstv.setup.PinCheck
+import com.oregonradiocompany.orcpixelstv.setup.SetupApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -48,19 +59,16 @@ class DisplayRuntime private constructor(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameSeq = AtomicLong(0L)
     private val mdns = MdnsAdvertiser(appContext)
-    private val fetcher = StandaloneFeedFetcher()
+
+    /** Standalone content (v0.5.0): bundled presets + loops, live screens, feeds and the one rotation. */
+    val library = ContentLibrary(AndroidAssetSource(appContext))
+    val registry = ScreenRegistry(library)
+    private val feedScheduler = StandaloneFeeds.scheduler()
+    private val fallbackScreen = LiveScreen("clock")
+    val rotation = Rotation(Playlist.load(vault.getPlaylistJson()) { registry.has(it) }, System.currentTimeMillis())
 
     @Volatile
     private var syncedSettings: SyncedSettings = SyncedSettings.fromJson(vault.loadSyncedConfig())
-
-    @Volatile
-    private var feedIndex = 0
-
-    @Volatile
-    private var feedSwitchedAtMs = System.currentTimeMillis()
-
-    @Volatile
-    private var rotationPaused = false
 
     private val hudSeq = AtomicLong(0L)
 
@@ -74,16 +82,68 @@ class DisplayRuntime private constructor(context: Context) {
             pin = vault.getPin(),
             localIp = TvLanServer.localLanIp(),
             port = PORT,
-            standaloneFeedLabel = SyncedSettings.feedTitle(syncedSettings.feeds.first()),
-            syncedFeedCount = syncedSettings.feeds.size,
-            mode = if (vault.isPaired()) "standalone" else "pairing",
+            standaloneFeedLabel = titleOf(rotation.playlist.items.first().screen),
+            syncedFeedCount = rotation.playlist.items.size,
+            mode = "standalone",
             dotGap = vault.getDotGap(),
             dotUnlit = vault.getDotUnlit(),
             statsOverlay = vault.getStatsOverlay(),
             launchOnBoot = vault.getLaunchOnBoot(),
+            displayMode = vault.getDisplayMode(),
         )
     )
     val state: StateFlow<TvUiState> = _state.asStateFlow()
+
+    private val setupApi = SetupApi(object : SetupApi.Host {
+        override fun checkPin(pin: String, nowMs: Long): PinCheck = when (vault.checkPin(pin, nowMs)) {
+            TvVault.PIN_OK -> PinCheck.OK.also {
+                _state.update { it.copy(pin = vault.getPin()) }
+                showHudNotice("Setup page logged in")
+            }
+            TvVault.PIN_LOCKED -> PinCheck.LOCKED
+            else -> PinCheck.BAD
+        }
+        override fun isPcToken(token: String?): Boolean = vault.verifyToken(token)
+        override fun catalog(): List<ScreenInfo> = registry.catalog()
+        override fun isKnownScreen(id: String): Boolean = registry.has(id)
+        override fun playlist(): Playlist = rotation.playlist
+        override fun savePlaylist(p: Playlist) = this@DisplayRuntime.savePlaylist(p)
+        override fun mode(): String = _state.value.displayMode
+        override fun setMode(mode: String): Boolean {
+            if (mode != TvVault.MODE_STANDALONE && mode != TvVault.MODE_LAN) return false
+            setDisplayMode(mode)
+            return true
+        }
+        override fun rotationCommand(action: String, screen: String?): Boolean {
+            val now = System.currentTimeMillis()
+            when (action) {
+                "next" -> stepStandaloneFeed(1)
+                "prev" -> stepStandaloneFeed(-1)
+                "pause" -> setRotationPaused(true)
+                "resume" -> setRotationPaused(false)
+                "show" -> return screen != null && rotation.jumpTo(screen, now).also { if (it) showHudNotice(titleOf(screen)) }
+                else -> return false
+            }
+            return true
+        }
+        override fun status(): JSONObject {
+            val st = _state.value
+            val now = System.currentTimeMillis()
+            return JSONObject().apply {
+                put("version", BuildConfig.VERSION_NAME)
+                put("name", "${Build.MANUFACTURER} ${Build.MODEL}".trim())
+                put("width", st.layoutPreset.width)
+                put("height", st.layoutPreset.height)
+                put("showing", st.standaloneFeedLabel)
+                put("screen", st.currentScreen)
+                put("paused", rotation.paused)
+                put("paired", st.paired)
+                put("lan_connected", st.lanConnected)
+                put("feeds", JSONObject().apply { for ((k, v) in feedScheduler.health(now)) put(k, v.id) })
+            }
+        }
+        override fun secretSlots(): List<Pair<String, Boolean>> = SecretSlots.ALLOWED.map { it to vault.hasSecret(it) }
+    })
 
     private val lanServer = TvLanServer(
         vault = vault,
@@ -99,35 +159,35 @@ class DisplayRuntime private constructor(context: Context) {
             _state.update { it.copy(lanConnected = connected) }
         },
         onSynced = {
-            val nextCfg = SyncedSettings.fromJson(vault.loadSyncedConfig())
-            syncedSettings = nextCfg
-            feedIndex = 0
-            feedSwitchedAtMs = System.currentTimeMillis()
-            _state.update {
-                it.copy(
-                    standaloneFeedLabel = SyncedSettings.feedTitle(nextCfg.feeds.first()),
-                    syncedFeedCount = nextCfg.feeds.size,
-                )
-            }
+            // PC sync still sets weather city, coins, 24 h clock, GitHub user; the rotation is the TV's own now.
+            syncedSettings = SyncedSettings.fromJson(vault.loadSyncedConfig())
         },
-        getSyncedFeeds = { syncedSettings.feeds },
+        getSyncedFeeds = { rotation.playlist.items.map { it.screen } },
         appVersion = BuildConfig.VERSION_NAME,
         stats = stats,
         getMaxTexture = { LedMatrixRenderer.maxTextureSize },
         onRenderStyle = ::applyRenderStyle,
         onStatsOverlay = ::setStatsOverlay,
         onLaunchOnBoot = ::setLaunchOnBoot,
+        setupApi = setupApi,
     )
 
     @Volatile
     private var lastLanFrameAtMs = 0L
     private var lastLanStateAtMs = 0L
+    private var lastStandaloneStateAtMs = 0L
 
     private var started = false
 
     init {
         syncRenderer(_state.value)
     }
+
+    private fun titleOf(screenId: String): String = registry.get(screenId)?.info?.title ?: screenId
+
+    /** True while the PC is feeding frames and the TV is in LAN mode (then the rotation and feeds rest). */
+    private fun lanFed(st: TvUiState, now: Long): Boolean =
+        st.displayMode == TvVault.MODE_LAN && now - maxOf(st.lastLanFrameAtMs, lastLanFrameAtMs) <= 10_000L
 
     @Synchronized
     fun ensureStarted() {
@@ -150,15 +210,19 @@ class DisplayRuntime private constructor(context: Context) {
                 }
             }
         }
+        // Feeds: only the ones the playlist needs, each on its own poll / backoff / stale timing.
         scope.launch(Dispatchers.IO) {
             while (true) {
                 val st = _state.value
                 val now = System.currentTimeMillis()
-                val lanActive = st.lanConnected && (now - st.lastLanFrameAtMs <= 10_000L)
-                if (st.paired && st.powerOn && !lanActive) {
-                    fetcher.refreshDue(syncedSettings, now)
+                if (st.powerOn && !lanFed(st, now)) {
+                    try {
+                        val wanted = registry.feedsFor(rotation.playlist.items.map { it.screen })
+                        feedScheduler.tick(now, wanted, syncedSettings)
+                    } catch (_: Exception) {
+                    }
                 }
-                delay(5_000L)
+                delay(2_000L)
             }
         }
         scope.launch {
@@ -170,9 +234,9 @@ class DisplayRuntime private constructor(context: Context) {
                 if (ip != st.localIp) {
                     _state.update { it.copy(localIp = ip) }
                 }
-                if (st.powerOn && (now - maxOf(st.lastLanFrameAtMs, lastLanFrameAtMs) > 10_000L)) {
+                if (st.powerOn && !lanFed(st, now)) {
                     val preset = st.layoutPreset
-                    if (!st.paired) {
+                    if (st.displayMode == TvVault.MODE_LAN && !st.paired) {
                         val rgb = OfflineClockRenderer.render(
                             width = preset.width,
                             height = preset.height,
@@ -193,44 +257,7 @@ class DisplayRuntime private constructor(context: Context) {
                             )
                         }
                     } else {
-                        val cfg = syncedSettings
-                        val feeds = cfg.feeds
-                        val rotateMs = cfg.rotateSeconds * 1000L
-                        val elapsed = (now - feedSwitchedAtMs).coerceAtLeast(0L)
-                        if (!rotationPaused && elapsed >= rotateMs && feeds.size > 1) {
-                            feedIndex = (feedIndex + 1) % feeds.size
-                            feedSwitchedAtMs = now
-                        }
-                        val idx = ((feedIndex % feeds.size) + feeds.size) % feeds.size
-                        val feedId = feeds[idx]
-                        val frac = if (rotationPaused) {
-                            1f
-                        } else {
-                            ((now - feedSwitchedAtMs).coerceAtLeast(0L).toFloat() / rotateMs.toFloat()).coerceIn(0f, 1f)
-                        }
-                        val animated = StandaloneWallRenderer.isAnimatedFeed(feedId)
-                        val rgb = StandaloneWallRenderer.render(
-                            width = preset.width,
-                            height = preset.height,
-                            nowMs = now,
-                            feedId = feedId,
-                            settings = cfg,
-                            snap = fetcher.snapshot(),
-                            rotateFraction = frac,
-                        )
-                        publishFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
-                        _state.update {
-                            it.copy(
-                                frameWidth = preset.width,
-                                frameHeight = preset.height,
-                                fps = if (animated) 15f else 1f,
-                                mode = "standalone",
-                                standaloneFeedLabel = SyncedSettings.feedTitle(feedId),
-                                syncedFeedCount = feeds.size,
-                                rotationPaused = rotationPaused,
-                            )
-                        }
-                        if (animated) loopDelayMs = 66L
+                        loopDelayMs = renderRotationFrame(st, now)
                     }
                 }
                 delay(loopDelayMs)
@@ -238,11 +265,58 @@ class DisplayRuntime private constructor(context: Context) {
         }
     }
 
+    /** Draws the rotation's current screen; returns ms until the next frame is due. */
+    private fun renderRotationFrame(st: TvUiState, now: Long): Long {
+        val preset = st.layoutPreset
+        val cur = rotation.current(now)
+        var screen = registry.get(cur.item.screen) ?: fallbackScreen
+        val ctx = RenderCtx(
+            width = preset.width,
+            height = preset.height,
+            nowMs = now,
+            elapsedMs = cur.elapsedMs,
+            fraction = cur.fraction,
+            settings = syncedSettings,
+            snapshot = StandaloneFeeds.snapshot(feedScheduler, now),
+            health = feedScheduler.health(now),
+        )
+        val frame = try {
+            screen.render(ctx)
+        } catch (_: Exception) {
+            null
+        } ?: run {
+            screen = fallbackScreen
+            fallbackScreen.render(ctx)
+        }
+        publishFrame(PixelFrame(preset.width, preset.height, frame.rgb, frameSeq.incrementAndGet()))
+        val next = frame.nextMs.coerceIn(15L, 1000L)
+        val title = screen.info.title
+        if (st.mode != "standalone" || st.standaloneFeedLabel != title || st.frameWidth != preset.width ||
+            st.frameHeight != preset.height || st.rotationPaused != rotation.paused || now - lastStandaloneStateAtMs >= 1000L
+        ) {
+            lastStandaloneStateAtMs = now
+            _state.update {
+                it.copy(
+                    frameWidth = preset.width,
+                    frameHeight = preset.height,
+                    fps = (1000f / next).coerceAtMost(60f),
+                    mode = "standalone",
+                    standaloneFeedLabel = title,
+                    currentScreen = screen.info.id,
+                    syncedFeedCount = rotation.playlist.items.size,
+                    rotationPaused = rotation.paused,
+                )
+            }
+        }
+        return next
+    }
+
     /**
-     * Called for every decoded LAN frame (up to 30+ fps). The UI state is only touched when something visible
-     * changes or twice a second, so Compose does not recompose the HUD on every frame.
+     * Called for every decoded LAN frame (up to 30+ fps). In standalone mode PC frames are ignored (the TV plays
+     * its own rotation); in LAN mode they take over until the PC has been quiet for 10 s.
      */
     fun submitLanFrame(width: Int, height: Int, rgb: ByteArray) {
+        if (_state.value.displayMode != TvVault.MODE_LAN) return
         val now = System.currentTimeMillis()
         lastLanFrameAtMs = now
         stats.lastW = width
@@ -281,6 +355,25 @@ class DisplayRuntime private constructor(context: Context) {
 
     fun releaseDreamRenderer(r: LedMatrixRenderer) {
         dreamRenderers.remove(r)
+    }
+
+    /** standalone (default) or lan. */
+    fun setDisplayMode(mode: String) {
+        val m = if (mode == TvVault.MODE_LAN) TvVault.MODE_LAN else TvVault.MODE_STANDALONE
+        vault.setDisplayMode(m)
+        lastLanFrameAtMs = 0L
+        _state.update { it.copy(displayMode = m, lastLanFrameAtMs = 0L) }
+        showHudNotice(if (m == TvVault.MODE_LAN) "Mode: PC over LAN" else "Mode: Standalone")
+    }
+
+    fun toggleDisplayMode() =
+        setDisplayMode(if (_state.value.displayMode == TvVault.MODE_LAN) TvVault.MODE_STANDALONE else TvVault.MODE_LAN)
+
+    fun savePlaylist(p: Playlist) {
+        vault.setPlaylistJson(p.toJson().toString())
+        rotation.setPlaylist(p, System.currentTimeMillis())
+        _state.update { it.copy(syncedFeedCount = p.items.size, standaloneFeedLabel = titleOf(p.items.first().screen)) }
+        showHudNotice("Rotation saved: ${p.items.size} screens")
     }
 
     /** render_style from the PC (WS) or the same keys in /api/config. Unknown dot shapes are ignored. */
@@ -371,22 +464,20 @@ class DisplayRuntime private constructor(context: Context) {
     }
 
     fun stepStandaloneFeed(delta: Int) {
-        val feeds = syncedSettings.feeds
-        if (feeds.isEmpty()) return
-        feedIndex = ((feedIndex + delta) % feeds.size + feeds.size) % feeds.size
-        feedSwitchedAtMs = System.currentTimeMillis()
-        val feedId = feeds[feedIndex]
-        val title = SyncedSettings.feedTitle(feedId)
+        val now = System.currentTimeMillis()
+        rotation.step(delta, now)
+        val title = titleOf(rotation.current(now).item.screen)
         _state.update { it.copy(standaloneFeedLabel = title) }
-        showHudNotice("Feed: $title")
+        showHudNotice(title)
     }
 
-    fun toggleRotationPause() {
-        rotationPaused = !rotationPaused
-        feedSwitchedAtMs = System.currentTimeMillis()
-        _state.update { it.copy(rotationPaused = rotationPaused) }
-        showHudNotice(if (rotationPaused) "Feeds Paused" else "Feeds Resumed")
+    private fun setRotationPaused(p: Boolean) {
+        rotation.setPaused(p, System.currentTimeMillis())
+        _state.update { it.copy(rotationPaused = rotation.paused) }
+        showHudNotice(if (rotation.paused) "Rotation paused" else "Rotation resumed")
     }
+
+    fun toggleRotationPause() = setRotationPaused(!rotation.paused)
 
     fun adjustBrightness(delta: Int) {
         val next = (_state.value.brightness + delta).coerceIn(10, 100)
