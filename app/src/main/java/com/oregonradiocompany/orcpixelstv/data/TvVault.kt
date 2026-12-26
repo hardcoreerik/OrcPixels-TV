@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
+import com.oregonradiocompany.orcpixelstv.model.RenderStyle
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -101,6 +102,19 @@ class TvVault(context: Context) {
     fun getOledShift(): Boolean = prefs.getBoolean(KEY_OLED_SHIFT, true)
     fun setOledShift(enabled: Boolean) = prefs.edit().putBoolean(KEY_OLED_SHIFT, enabled).apply()
 
+    fun getDotGap(): Float = prefs.getFloat(KEY_DOT_GAP, RenderStyle.GAP_DEFAULT).coerceIn(RenderStyle.GAP_MIN, RenderStyle.GAP_MAX)
+    fun setDotGap(gap: Float) = prefs.edit().putFloat(KEY_DOT_GAP, gap.coerceIn(RenderStyle.GAP_MIN, RenderStyle.GAP_MAX)).apply()
+
+    fun getDotUnlit(): Float = prefs.getFloat(KEY_DOT_UNLIT, RenderStyle.UNLIT_DEFAULT).coerceIn(0f, RenderStyle.UNLIT_MAX)
+    fun setDotUnlit(v: Float) = prefs.edit().putFloat(KEY_DOT_UNLIT, v.coerceIn(0f, RenderStyle.UNLIT_MAX)).apply()
+
+    fun getStatsOverlay(): Boolean = prefs.getBoolean(KEY_STATS_OVERLAY, false)
+    fun setStatsOverlay(on: Boolean) = prefs.edit().putBoolean(KEY_STATS_OVERLAY, on).apply()
+
+    /** Off by default: start OrcPixels TV on boot / wake and keep its LAN receiver alive. */
+    fun getLaunchOnBoot(): Boolean = prefs.getBoolean(KEY_LAUNCH_ON_BOOT, false)
+    fun setLaunchOnBoot(on: Boolean) = prefs.edit().putBoolean(KEY_LAUNCH_ON_BOOT, on).apply()
+
     fun saveSyncedConfig(json: String) {
         prefs.edit().putString(KEY_SYNC_ENC, encryptString(json)).apply()
     }
@@ -164,5 +178,9 @@ class TvVault(context: Context) {
         private const val KEY_LAYOUT = "layout_preset"
         private const val KEY_BRIGHTNESS = "brightness"
         private const val KEY_OLED_SHIFT = "oled_shift"
+        private const val KEY_DOT_GAP = "dot_gap"
+        private const val KEY_DOT_UNLIT = "dot_unlit"
+        private const val KEY_STATS_OVERLAY = "stats_overlay"
+        private const val KEY_LAUNCH_ON_BOOT = "launch_on_boot"
     }
 }

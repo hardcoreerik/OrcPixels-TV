@@ -3,7 +3,10 @@ package com.oregonradiocompany.orcpixelstv.gl
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
+import com.oregonradiocompany.orcpixelstv.model.DotGeometry
 import com.oregonradiocompany.orcpixelstv.model.PixelFrame
+import com.oregonradiocompany.orcpixelstv.model.RenderStats
+import com.oregonradiocompany.orcpixelstv.model.RenderStyle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -11,7 +14,9 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 
-class LedMatrixRenderer : GLSurfaceView.Renderer {
+class LedMatrixRenderer(
+    private val stats: RenderStats = RenderStats(),
+) : GLSurfaceView.Renderer {
 
     private val pendingFrame = AtomicReference<PixelFrame?>(null)
     private val lastFrame = AtomicReference<PixelFrame?>(null)
@@ -28,6 +33,14 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
     @Volatile
     var powerOn: Boolean = true
 
+    /** LED dots styles only: dark gap as a fraction of one cell (0..0.5). */
+    @Volatile
+    var dotGap: Float = RenderStyle.GAP_DEFAULT
+
+    /** LED dots styles only: brightness of an unlit LED (0..0.25). */
+    @Volatile
+    var dotUnlit: Float = RenderStyle.UNLIT_DEFAULT
+
     private var programId = 0
     private var texId = 0
     private var texW = 0
@@ -43,6 +56,8 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
     private var uBrightnessLoc = -1
     private var uShiftPxLoc = -1
     private var uQuadScaleLoc = -1
+    private var uGapLoc = -1
+    private var uUnlitLoc = -1
 
     private val quadVerts: FloatBuffer = ByteBuffer
         .allocateDirect(4 * 4 * 4)
@@ -60,9 +75,10 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
             position(0)
         }
 
+    /** Latest wins: a frame that was not drawn before the next one arrived is dropped (counted). */
     fun submitFrame(frame: PixelFrame) {
         lastFrame.set(frame)
-        pendingFrame.set(frame)
+        if (pendingFrame.getAndSet(frame) != null) stats.glDropped.incrementAndGet()
     }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
@@ -80,6 +96,11 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
         uBrightnessLoc = GLES20.glGetUniformLocation(programId, "uBrightness")
         uShiftPxLoc = GLES20.glGetUniformLocation(programId, "uShiftPx")
         uQuadScaleLoc = GLES20.glGetUniformLocation(programId, "uQuadScale")
+        uGapLoc = GLES20.glGetUniformLocation(programId, "uGap")
+        uUnlitLoc = GLES20.glGetUniformLocation(programId, "uUnlit")
+        val maxTex = IntArray(1)
+        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTex, 0)
+        if (maxTex[0] > 0) maxTextureSize = maxTex[0]
 
         val ids = IntArray(1)
         GLES20.glGenTextures(1, ids, 0)
@@ -99,6 +120,8 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
     }
 
     override fun onDrawFrame(gl: GL10?) {
+        stats.glDraws.incrementAndGet()
+        GLES20.glViewport(0, 0, viewportW, viewportH)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         val frame = pendingFrame.getAndSet(null)
         if (frame != null) {
@@ -112,26 +135,17 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
         GLES20.glUniform1i(uTexLoc, 0)
         GLES20.glUniform2f(uGridSizeLoc, texW.toFloat(), texH.toFloat())
 
-        val vpAspect = viewportW.toFloat() / viewportH.toFloat()
-        val gridAspect = texW.toFloat() / texH.toFloat()
-        val scaleX: Float
-        val scaleY: Float
-        if (gridAspect > vpAspect) {
-            scaleX = 1f
-            scaleY = vpAspect / gridAspect
-        } else {
-            scaleX = gridAspect / vpAspect
-            scaleY = 1f
-        }
-        val activeW = viewportW * scaleX
-        val activeH = viewportH * scaleY
-        GLES20.glUniform2f(uQuadScaleLoc, scaleX, scaleY)
-        GLES20.glUniform2f(uViewportLoc, activeW, activeH)
+        // Integer-pixel, centred, aspect-fit active area: every LED cell edge lands on a whole screen pixel.
+        val rect = DotGeometry.activeRect(viewportW, viewportH, texW, texH)
+        val shift = currentShiftPx()
+        GLES20.glViewport(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
+        GLES20.glUniform2f(uQuadScaleLoc, 1f, 1f)
+        GLES20.glUniform2f(uViewportLoc, rect[2].toFloat(), rect[3].toFloat())
         GLES20.glUniform1i(uStyleLoc, ledStyle.shaderMode)
         GLES20.glUniform1f(uBrightnessLoc, brightness.coerceIn(0f, 1f))
-
-        val shift = currentShiftPx()
-        GLES20.glUniform2f(uShiftPxLoc, shift.first, shift.second)
+        GLES20.glUniform2f(uShiftPxLoc, 0f, 0f)
+        GLES20.glUniform1f(uGapLoc, dotGap.coerceIn(RenderStyle.GAP_MIN, RenderStyle.GAP_MAX))
+        GLES20.glUniform1f(uUnlitLoc, dotUnlit.coerceIn(0f, RenderStyle.UNLIT_MAX))
 
         quadVerts.position(0)
         GLES20.glEnableVertexAttribArray(0)
@@ -160,6 +174,8 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
     private fun uploadFrame(frame: PixelFrame) {
         val needed = frame.width * frame.height * 3
         if (frame.rgb.size < needed) return
+        if (frame.width > maxTextureSize || frame.height > maxTextureSize) return
+        stats.glUploads.incrementAndGet()
         var buf = texBuffer
         if (buf == null || buf.capacity() < needed) {
             buf = ByteBuffer.allocateDirect(needed).order(ByteOrder.nativeOrder())
@@ -222,6 +238,11 @@ class LedMatrixRenderer : GLSurfaceView.Renderer {
     }
 
     companion object {
+        /** GL_MAX_TEXTURE_SIZE of this TV's GPU, once a surface exists (GLES2 TVs report 2048-8192). */
+        @Volatile
+        var maxTextureSize: Int = 2048
+            private set
+
         private const val VERTEX_SHADER = """
 attribute vec2 aPos;
 attribute vec2 aUv;
@@ -237,20 +258,62 @@ void main() {
 """
 
         private const val FRAGMENT_SHADER = """
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
+#endif
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uGridSize;
 uniform vec2 uViewport;
 uniform int uStyle;
 uniform float uBrightness;
+uniform float uGap;
+uniform float uUnlit;
 
 vec3 sampleCell(vec2 cell) {
     vec2 c = clamp(cell, vec2(0.0), uGridSize - vec2(1.0));
     return texture2D(uTex, (c + vec2(0.5)) / uGridSize).rgb;
 }
 
+// LED dots (modes 4 = square, 5 = round): crisp, pixel-snapped, no filtering. Same math as DotGeometry.kt.
+vec4 ledDots(bool roundDot) {
+    vec2 cellPx = uViewport / uGridSize;
+    vec2 p = floor(vUv * uViewport);
+    vec2 c = clamp(ceil((p + 0.5) / cellPx) - 1.0, vec2(0.0), uGridSize - 1.0);
+    vec2 s0 = floor(c * cellPx + 0.5);
+    vec2 s1 = floor((c + 1.0) * cellPx + 0.5);
+    c = clamp(c - step(p + 0.5, s0) + step(s1, p + 0.5), vec2(0.0), uGridSize - 1.0);
+    s0 = floor(c * cellPx + 0.5);
+    vec2 span = floor((c + 1.0) * cellPx + 0.5) - s0;
+    vec3 col = texture2D(uTex, (c + vec2(0.5)) / uGridSize).rgb;
+
+    float inside = 1.0;
+    if (roundDot || uGap > 0.001) {
+        float base = max(1.0, floor(min(cellPx.x, cellPx.y)));
+        float dotPx = base;
+        if (uGap > 0.001) dotPx = clamp(floor(base * (1.0 - uGap) + 0.5), 1.0, base);
+        vec2 d = p - s0 - floor((span - dotPx) * 0.5);
+        inside = step(0.0, d.x) * step(0.0, d.y) * step(d.x, dotPx - 1.0) * step(d.y, dotPx - 1.0);
+        if (roundDot && dotPx >= 4.0) {
+            vec2 q = d + 0.5 - dotPx * 0.5;
+            float r = dotPx * 0.5;
+            inside *= step(dot(q, q), r * r);
+        }
+    }
+    float luma = max(col.r, max(col.g, col.b));
+    vec3 unlit = vec3(uUnlit * 0.9, uUnlit, uUnlit * 1.1);
+    vec3 lit = mix(unlit, col, step(0.02, luma));
+    vec3 gapCol = vec3(0.008, 0.009, 0.011);
+    return vec4(clamp(mix(gapCol, lit, inside) * uBrightness, 0.0, 1.0), 1.0);
+}
+
 void main() {
+    if (uStyle >= 4) {
+        gl_FragColor = ledDots(uStyle == 5);
+        return;
+    }
     vec2 gridPos = vUv * uGridSize;
     vec2 cell = floor(gridPos);
     vec2 f = fract(gridPos) - 0.5;

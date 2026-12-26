@@ -4,7 +4,11 @@ enum class LedStyle(val id: String, val label: String, val shaderMode: Int) {
     ROUND_LED("round_led", "Round LED + Bloom", 0),
     DIFFUSED_SQUARE("diffused_square", "Diffused Acrylic", 1),
     CRISP_PIXEL("crisp_pixel", "Crisp Pixel Art", 2),
-    HUB75_SMD("hub75_smd", "HUB75 Fine Matrix", 3);
+    HUB75_SMD("hub75_smd", "HUB75 Fine Matrix", 3),
+    DOT_SQUARE("dot_square", "LED Dots Square", 4),
+    DOT_ROUND("dot_round", "LED Dots Round", 5);
+
+    val isDots: Boolean get() = shaderMode >= 4
 
     companion object {
         fun fromId(id: String?): LedStyle = entries.firstOrNull { it.id == id } ?: ROUND_LED
@@ -50,4 +54,11 @@ data class TvUiState(
     val mode: String = "standalone",
     val rotationPaused: Boolean = false,
     val hudNotice: String = "",
+    val dotGap: Float = RenderStyle.GAP_DEFAULT,
+    val dotUnlit: Float = RenderStyle.UNLIT_DEFAULT,
+    val logicalW: Int = 0,
+    val logicalH: Int = 0,
+    val statsOverlay: Boolean = false,
+    val launchOnBoot: Boolean = false,
+    val stats: StatsSnapshot = StatsSnapshot(),
 )

@@ -1,11 +1,17 @@
 package com.oregonradiocompany.orcpixelstv.runtime
 
 import android.content.Context
+import android.content.Intent
+import androidx.core.content.ContextCompat
+import com.oregonradiocompany.orcpixelstv.BuildConfig
+import com.oregonradiocompany.orcpixelstv.KeepAliveService
 import com.oregonradiocompany.orcpixelstv.data.TvVault
 import com.oregonradiocompany.orcpixelstv.gl.LedMatrixRenderer
 import com.oregonradiocompany.orcpixelstv.model.LayoutPreset
 import com.oregonradiocompany.orcpixelstv.model.LedStyle
 import com.oregonradiocompany.orcpixelstv.model.PixelFrame
+import com.oregonradiocompany.orcpixelstv.model.RenderStats
+import com.oregonradiocompany.orcpixelstv.model.RenderStyle
 import com.oregonradiocompany.orcpixelstv.model.SyncedSettings
 import com.oregonradiocompany.orcpixelstv.model.TvUiState
 import com.oregonradiocompany.orcpixelstv.net.MdnsAdvertiser
@@ -22,12 +28,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicLong
 
 class DisplayRuntime private constructor(context: Context) {
     private val appContext = context.applicationContext
     val vault = TvVault(appContext)
-    val renderer = LedMatrixRenderer()
+    val stats = RenderStats()
+    val renderer = LedMatrixRenderer(stats)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameSeq = AtomicLong(0L)
     private val mdns = MdnsAdvertiser(appContext)
@@ -60,6 +68,10 @@ class DisplayRuntime private constructor(context: Context) {
             standaloneFeedLabel = SyncedSettings.feedTitle(syncedSettings.feeds.first()),
             syncedFeedCount = syncedSettings.feeds.size,
             mode = if (vault.isPaired()) "standalone" else "pairing",
+            dotGap = vault.getDotGap(),
+            dotUnlit = vault.getDotUnlit(),
+            statsOverlay = vault.getStatsOverlay(),
+            launchOnBoot = vault.getLaunchOnBoot(),
         )
     )
     val state: StateFlow<TvUiState> = _state.asStateFlow()
@@ -90,11 +102,19 @@ class DisplayRuntime private constructor(context: Context) {
             }
         },
         getSyncedFeeds = { syncedSettings.feeds },
+        appVersion = BuildConfig.VERSION_NAME,
+        stats = stats,
+        getMaxTexture = { LedMatrixRenderer.maxTextureSize },
+        onRenderStyle = ::applyRenderStyle,
+        onStatsOverlay = ::setStatsOverlay,
+        onLaunchOnBoot = ::setLaunchOnBoot,
     )
 
+    @Volatile
+    private var lastLanFrameAtMs = 0L
+    private var lastLanStateAtMs = 0L
+
     private var started = false
-    private var fpsWindowStart = System.currentTimeMillis()
-    private var fpsCount = 0
 
     init {
         syncRenderer(_state.value)
@@ -106,6 +126,21 @@ class DisplayRuntime private constructor(context: Context) {
         started = true
         lanServer.start()
         mdns.start(vault.deviceId(), PORT, vault.isPaired())
+        if (vault.getLaunchOnBoot()) startKeepAlive()
+        // Stats ticker: rates once a second (also feeds "fps" in /api/info and the HUD).
+        scope.launch {
+            while (true) {
+                delay(1_000L)
+                val snap = stats.snapshot(System.currentTimeMillis())
+                _state.update {
+                    it.copy(
+                        stats = snap,
+                        fps = if (it.mode == "lan") snap.inFps else it.fps,
+                        lastLanFrameAtMs = maxOf(it.lastLanFrameAtMs, lastLanFrameAtMs),
+                    )
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             while (true) {
                 val st = _state.value
@@ -126,7 +161,7 @@ class DisplayRuntime private constructor(context: Context) {
                 if (ip != st.localIp) {
                     _state.update { it.copy(localIp = ip) }
                 }
-                if (st.powerOn && (now - st.lastLanFrameAtMs > 10_000L)) {
+                if (st.powerOn && (now - maxOf(st.lastLanFrameAtMs, lastLanFrameAtMs) > 10_000L)) {
                     val preset = st.layoutPreset
                     if (!st.paired) {
                         val rgb = OfflineClockRenderer.render(
@@ -194,28 +229,87 @@ class DisplayRuntime private constructor(context: Context) {
         }
     }
 
+    /**
+     * Called for every decoded LAN frame (up to 30+ fps). The UI state is only touched when something visible
+     * changes or twice a second, so Compose does not recompose the HUD on every frame.
+     */
     fun submitLanFrame(width: Int, height: Int, rgb: ByteArray) {
         val now = System.currentTimeMillis()
-        fpsCount++
-        val elapsed = now - fpsWindowStart
-        val measuredFps = if (elapsed >= 1000L) {
-            val f = fpsCount * 1000f / elapsed.toFloat()
-            fpsCount = 0
-            fpsWindowStart = now
-            f
-        } else {
-            _state.value.fps
-        }
+        lastLanFrameAtMs = now
+        stats.lastW = width
+        stats.lastH = height
         renderer.submitFrame(PixelFrame(width, height, rgb, frameSeq.incrementAndGet()))
-        _state.update {
-            it.copy(
-                lastLanFrameAtMs = now,
-                lanConnected = true,
-                frameWidth = width,
-                frameHeight = height,
-                fps = measuredFps,
-                mode = "lan",
+        val cur = _state.value
+        val changed = cur.mode != "lan" || !cur.lanConnected || cur.frameWidth != width || cur.frameHeight != height
+        if (changed || now - lastLanStateAtMs >= 500L) {
+            lastLanStateAtMs = now
+            _state.update {
+                it.copy(
+                    lastLanFrameAtMs = now,
+                    lanConnected = true,
+                    frameWidth = width,
+                    frameHeight = height,
+                    mode = "lan",
+                )
+            }
+        }
+    }
+
+    /** render_style from the PC (WS) or the same keys in /api/config. Unknown dot shapes are ignored. */
+    fun applyRenderStyle(obj: JSONObject) {
+        val st = _state.value
+        val cur = RenderStyle(
+            dot = if (st.ledStyle == LedStyle.DOT_ROUND) com.oregonradiocompany.orcpixelstv.model.DotShape.ROUND
+            else com.oregonradiocompany.orcpixelstv.model.DotShape.SQUARE,
+            gap = st.dotGap,
+            logicalW = st.logicalW,
+            logicalH = st.logicalH,
+            unlit = st.dotUnlit,
+        )
+        val rs = RenderStyle.fromJson(obj, cur) ?: return
+        // A gap-only change keeps a legacy style; a dot shape switches to the LED dots renderer.
+        val style = if (obj.has("dot")) rs.ledStyle else st.ledStyle
+        vault.setLedStyle(style)
+        vault.setDotGap(rs.gap)
+        vault.setDotUnlit(rs.unlit)
+        _state.update { c ->
+            val next = c.copy(
+                ledStyle = style,
+                dotGap = rs.gap,
+                dotUnlit = rs.unlit,
+                logicalW = rs.logicalW,
+                logicalH = rs.logicalH,
             )
+            syncRenderer(next)
+            next
+        }
+    }
+
+    fun setStatsOverlay(on: Boolean) {
+        vault.setStatsOverlay(on)
+        _state.update { it.copy(statsOverlay = on) }
+    }
+
+    fun toggleStatsOverlay() = setStatsOverlay(!_state.value.statsOverlay)
+
+    /** Opt-in persistence: start on boot / wake and keep the LAN receiver alive in a foreground service. */
+    fun setLaunchOnBoot(on: Boolean) {
+        vault.setLaunchOnBoot(on)
+        _state.update { it.copy(launchOnBoot = on) }
+        if (on) startKeepAlive() else appContext.stopService(Intent(appContext, KeepAliveService::class.java))
+    }
+
+    fun adjustDotGap(delta: Float) {
+        val g = (_state.value.dotGap + delta).coerceIn(RenderStyle.GAP_MIN, RenderStyle.GAP_MAX)
+        applyRenderStyle(JSONObject().put("gap", g.toDouble()))
+        showHudNotice("LED gap ${(g * 100).toInt()}%")
+    }
+
+    private fun startKeepAlive() {
+        try {
+            ContextCompat.startForegroundService(appContext, Intent(appContext, KeepAliveService::class.java))
+        } catch (_: Exception) {
+            // Background start not allowed right now; the service starts next time the app is opened.
         }
     }
 
@@ -294,6 +388,8 @@ class DisplayRuntime private constructor(context: Context) {
         renderer.brightness = st.brightness / 100f
         renderer.oledShiftEnabled = st.oledShiftEnabled
         renderer.powerOn = st.powerOn
+        renderer.dotGap = st.dotGap
+        renderer.dotUnlit = st.dotUnlit
     }
 
     companion object {

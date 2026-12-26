@@ -194,7 +194,7 @@ class CoreTests {
     @Test
     fun ledStylesAndAnimatedFeedsWork() {
         assertEquals(LedStyle.HUB75_SMD, LedStyle.fromId("hub75_smd"))
-        assertEquals(4, LedStyle.entries.map { it.shaderMode }.distinct().size)
+        assertEquals(6, LedStyle.entries.map { it.shaderMode }.distinct().size)
 
         val parsed = SyncedSettings.fromJson("""{"feeds":["aurora","starfield"]}""")
         assertEquals(listOf("aurora", "starfield"), parsed.feeds)

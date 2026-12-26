@@ -79,6 +79,19 @@ class MainActivity : ComponentActivity() {
                     renderer = runtime.renderer,
                     modifier = Modifier.fillMaxSize(),
                 )
+                if (state.statsOverlay) {
+                    Text(
+                        text = statsLine(state),
+                        color = Color(0xFFB8F5C8),
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .background(Color(0xB0000000), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
                 AnimatedVisibility(
                     visible = state.hudNotice.isNotBlank() && !showOverlay,
                     enter = fadeIn(),
@@ -145,6 +158,18 @@ class MainActivity : ComponentActivity() {
                             touch()
                             runtime.unpair()
                         },
+                        onGapDelta = { delta ->
+                            touch()
+                            runtime.adjustDotGap(delta)
+                        },
+                        onToggleStats = {
+                            touch()
+                            runtime.toggleStatsOverlay()
+                        },
+                        onToggleBoot = {
+                            touch()
+                            runtime.setLaunchOnBoot(!state.launchOnBoot)
+                        },
                         onClose = { showOverlay = false },
                     )
                 }
@@ -185,6 +210,18 @@ class MainActivity : ComponentActivity() {
             runtime.adjustBrightness(-5)
             return true
         }
+        if (keyCode == KeyEvent.KEYCODE_INFO || keyCode == KeyEvent.KEYCODE_PROG_BLUE) {
+            runtime.toggleStatsOverlay()
+            return true
+        }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_PROG_RED) {
+            runtime.adjustDotGap(-0.05f)
+            return true
+        }
+        if (!showOverlay && keyCode == KeyEvent.KEYCODE_PROG_GREEN) {
+            runtime.adjustDotGap(0.05f)
+            return true
+        }
         if (!showOverlay && keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
             runtime.toggleRotationPause()
             return true
@@ -204,6 +241,9 @@ private fun TvOverlayCard(
     onNextFeed: () -> Unit,
     onTogglePause: () -> Unit,
     onUnpair: () -> Unit,
+    onGapDelta: (Float) -> Unit,
+    onToggleStats: () -> Unit,
+    onToggleBoot: () -> Unit,
     onClose: () -> Unit,
 ) {
     val firstFocus = remember { FocusRequester() }
@@ -314,7 +354,37 @@ private fun TvOverlayCard(
                 onClick = onClose,
             )
         }
+
+        Spacer(modifier = Modifier.height(10.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (state.ledStyle.isDots) {
+                TvBtn(text = "Gap -", onClick = { onGapDelta(-0.05f) })
+                TvBtn(text = "Gap ${(state.dotGap * 100).toInt()}% +", onClick = { onGapDelta(0.05f) })
+            }
+            TvBtn(
+                text = "Stats: ${if (state.statsOverlay) "ON" else "OFF"}",
+                onClick = onToggleStats,
+            )
+            TvBtn(
+                text = "Start on boot: ${if (state.launchOnBoot) "ON" else "OFF"}",
+                onClick = onToggleBoot,
+            )
+        }
     }
+}
+
+private fun statsLine(st: TvUiState): String {
+    val s = st.stats
+    val link = if (st.mode == "lan" && st.lanConnected) "LAN" else st.mode.uppercase()
+    val style = if (st.ledStyle.isDots) "${st.ledStyle.id} gap ${(st.dotGap * 100).toInt()}%" else st.ledStyle.id
+    return "%s %dx%d  in %.1f  shown %.1f  draw %.0f fps\ndecode %.1f ms  %.0f kbit/s  dropped %d/%d  %s".format(
+        link, st.frameWidth, st.frameHeight, s.inFps, s.showFps, s.drawFps,
+        s.decodeMs, s.kbps, s.netDroppedTotal, s.glDroppedTotal, style,
+    )
 }
 
 @Composable

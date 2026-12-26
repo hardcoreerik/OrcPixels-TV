@@ -17,37 +17,67 @@ object FrameProtocol {
     const val TYPE_ZLIB_RGB24: Int = 2
     const val HEADER_LEN = 7
     const val MIN_DIM = 4
-    const val MAX_DIM = 512
-    const val MAX_WS_PAYLOAD = 1024 * 1024
+    /**
+     * v0.4.0 frame limits (v0.3.0 was 512 per side, 1 MiB per WS message).
+     * Any side up to [MAX_DIM], at most [MAX_PIXELS] pixels: 1280x720 (and 640x360, 960x540, ...).
+     * Worst case is a raw (type 1) 1280x720 frame: 2,764,807 bytes, under [MAX_WS_PAYLOAD].
+     */
+    const val MAX_DIM = 1280
+    const val MAX_FRAME_W = 1280
+    const val MAX_FRAME_H = 720
+    const val MAX_PIXELS = MAX_FRAME_W * MAX_FRAME_H
+    const val LEGACY_MAX_DIM = 512
+    const val MAX_WS_PAYLOAD = 4 * 1024 * 1024
 
     data class DecodedFrame(val width: Int, val height: Int, val rgb: ByteArray)
 
-    fun decodeOpFrame(data: ByteArray): DecodedFrame {
-        require(data.size >= HEADER_LEN) { "Frame too short" }
+    fun checkDims(width: Int, height: Int) {
+        require(width in MIN_DIM..MAX_DIM && height in MIN_DIM..MAX_DIM) {
+            "Dimensions out of range: ${width}x${height}"
+        }
+        require(width * height <= MAX_PIXELS) { "Frame has too many pixels: ${width}x${height}" }
+    }
+
+    fun decodeOpFrame(data: ByteArray): DecodedFrame = decodeOpFrame(data, data.size, null) { ByteArray(it) }
+
+    /**
+     * Decode an OP frame from data[0 until len]. [inflater] may be a reused Inflater (reset here, not ended);
+     * [alloc] supplies the RGB output buffer of exactly the requested size (lets the caller recycle buffers).
+     */
+    fun decodeOpFrame(data: ByteArray, len: Int, inflater: Inflater?, alloc: (Int) -> ByteArray): DecodedFrame {
+        require(len >= HEADER_LEN && len <= data.size) { "Frame too short" }
         require(data[0] == MAGIC_0 && data[1] == MAGIC_1) { "Bad magic" }
         val kind = data[2].toInt() and 0xFF
         val width = (data[3].toInt() and 0xFF) or ((data[4].toInt() and 0xFF) shl 8)
         val height = (data[5].toInt() and 0xFF) or ((data[6].toInt() and 0xFF) shl 8)
-        require(width in MIN_DIM..MAX_DIM && height in MIN_DIM..MAX_DIM) {
-            "Dimensions out of range: ${width}x${height}"
-        }
+        checkDims(width, height)
         val expected = width * height * 3
         val rgb = when (kind) {
             TYPE_RAW_RGB24 -> {
-                require(data.size == HEADER_LEN + expected) { "Invalid raw payload size" }
-                data.copyOfRange(HEADER_LEN, data.size)
+                require(len == HEADER_LEN + expected) { "Invalid raw payload size" }
+                val out = alloc(expected)
+                System.arraycopy(data, HEADER_LEN, out, 0, expected)
+                out
             }
-            TYPE_ZLIB_RGB24 -> inflateExact(data, HEADER_LEN, data.size - HEADER_LEN, expected)
+            TYPE_ZLIB_RGB24 -> inflateExact(data, HEADER_LEN, len - HEADER_LEN, expected, inflater, alloc)
             else -> throw IllegalArgumentException("Unsupported frame type: $kind")
         }
         return DecodedFrame(width, height, rgb)
     }
 
-    private fun inflateExact(src: ByteArray, off: Int, len: Int, expected: Int): ByteArray {
-        val inflater = Inflater()
+    private fun inflateExact(
+        src: ByteArray,
+        off: Int,
+        len: Int,
+        expected: Int,
+        reuse: Inflater?,
+        alloc: (Int) -> ByteArray,
+    ): ByteArray {
+        val inflater = reuse ?: Inflater()
+        if (reuse != null) inflater.reset()
         try {
             inflater.setInput(src, off, len)
-            val out = ByteArray(expected)
+            val out = alloc(expected)
             var total = 0
             while (!inflater.finished()) {
                 if (total >= expected) {
@@ -64,7 +94,7 @@ object FrameProtocol {
             require(total == expected) { "Decompressed size $total != expected $expected" }
             return out
         } finally {
-            inflater.end()
+            if (reuse == null) inflater.end()
         }
     }
 
