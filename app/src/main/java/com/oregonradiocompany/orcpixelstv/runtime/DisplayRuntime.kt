@@ -36,6 +36,15 @@ class DisplayRuntime private constructor(context: Context) {
     val vault = TvVault(appContext)
     val stats = RenderStats()
     val renderer = LedMatrixRenderer(stats)
+
+    /**
+     * The screensaver (DreamService) draws with its own GLSurfaceView and GL context, often while the
+     * activity's GLSurfaceView still exists. A renderer owns GL object names (program, texture) and the
+     * texture size, which are only valid in the context that created them, so each dream gets its own
+     * renderer fed with the same frames instead of sharing [renderer] with the activity.
+     */
+    private val dreamRenderers = java.util.concurrent.CopyOnWriteArrayList<LedMatrixRenderer>()
+    private val latestFrame = java.util.concurrent.atomic.AtomicReference<PixelFrame?>(null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameSeq = AtomicLong(0L)
     private val mdns = MdnsAdvertiser(appContext)
@@ -173,7 +182,7 @@ class DisplayRuntime private constructor(context: Context) {
                             port = st.port,
                             pin = st.pin,
                         )
-                        renderer.submitFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
+                        publishFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
                         _state.update {
                             it.copy(
                                 frameWidth = preset.width,
@@ -209,7 +218,7 @@ class DisplayRuntime private constructor(context: Context) {
                             snap = fetcher.snapshot(),
                             rotateFraction = frac,
                         )
-                        renderer.submitFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
+                        publishFrame(PixelFrame(preset.width, preset.height, rgb, frameSeq.incrementAndGet()))
                         _state.update {
                             it.copy(
                                 frameWidth = preset.width,
@@ -238,7 +247,7 @@ class DisplayRuntime private constructor(context: Context) {
         lastLanFrameAtMs = now
         stats.lastW = width
         stats.lastH = height
-        renderer.submitFrame(PixelFrame(width, height, rgb, frameSeq.incrementAndGet()))
+        publishFrame(PixelFrame(width, height, rgb, frameSeq.incrementAndGet()))
         val cur = _state.value
         val changed = cur.mode != "lan" || !cur.lanConnected || cur.frameWidth != width || cur.frameHeight != height
         if (changed || now - lastLanStateAtMs >= 500L) {
@@ -253,6 +262,25 @@ class DisplayRuntime private constructor(context: Context) {
                 )
             }
         }
+    }
+
+    private fun publishFrame(frame: PixelFrame) {
+        latestFrame.set(frame)
+        renderer.submitFrame(frame)
+        for (r in dreamRenderers) r.submitFrame(frame)
+    }
+
+    /** New renderer for a dream window; starts from the latest frame and the current display settings. */
+    fun createDreamRenderer(): LedMatrixRenderer {
+        val r = LedMatrixRenderer(stats)
+        applyRendererSettings(r, _state.value)
+        dreamRenderers.add(r)
+        latestFrame.get()?.let { r.submitFrame(it) }
+        return r
+    }
+
+    fun releaseDreamRenderer(r: LedMatrixRenderer) {
+        dreamRenderers.remove(r)
     }
 
     /** render_style from the PC (WS) or the same keys in /api/config. Unknown dot shapes are ignored. */
@@ -384,6 +412,11 @@ class DisplayRuntime private constructor(context: Context) {
     }
 
     private fun syncRenderer(st: TvUiState) {
+        applyRendererSettings(renderer, st)
+        for (r in dreamRenderers) applyRendererSettings(r, st)
+    }
+
+    private fun applyRendererSettings(renderer: LedMatrixRenderer, st: TvUiState) {
         renderer.ledStyle = st.ledStyle
         renderer.brightness = st.brightness / 100f
         renderer.oledShiftEnabled = st.oledShiftEnabled
