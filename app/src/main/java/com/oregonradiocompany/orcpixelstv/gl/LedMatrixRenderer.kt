@@ -52,6 +52,7 @@ class LedMatrixRenderer(
     private var uTexLoc = -1
     private var uGridSizeLoc = -1
     private var uViewportLoc = -1
+    private var uActiveSizeLoc = -1
     private var uStyleLoc = -1
     private var uBrightnessLoc = -1
     private var uShiftPxLoc = -1
@@ -92,6 +93,10 @@ class LedMatrixRenderer(
         uTexLoc = GLES20.glGetUniformLocation(programId, "uTex")
         uGridSizeLoc = GLES20.glGetUniformLocation(programId, "uGridSize")
         uViewportLoc = GLES20.glGetUniformLocation(programId, "uViewport")
+        // Fragment active-area size. Must NOT be named uViewport: the vertex shader declares
+        // uViewport at its default highp, and on Mali-400/450/470 (no fragment highp) the
+        // fragment shader is mediump, so a shared name fails to link and the picture stays black.
+        uActiveSizeLoc = GLES20.glGetUniformLocation(programId, "uActiveSize")
         uStyleLoc = GLES20.glGetUniformLocation(programId, "uStyle")
         uBrightnessLoc = GLES20.glGetUniformLocation(programId, "uBrightness")
         uShiftPxLoc = GLES20.glGetUniformLocation(programId, "uShiftPx")
@@ -141,6 +146,7 @@ class LedMatrixRenderer(
         GLES20.glViewport(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
         GLES20.glUniform2f(uQuadScaleLoc, 1f, 1f)
         GLES20.glUniform2f(uViewportLoc, rect[2].toFloat(), rect[3].toFloat())
+        GLES20.glUniform2f(uActiveSizeLoc, rect[2].toFloat(), rect[3].toFloat())
         GLES20.glUniform1i(uStyleLoc, ledStyle.shaderMode)
         GLES20.glUniform1f(uBrightnessLoc, brightness.coerceIn(0f, 1f))
         GLES20.glUniform2f(uShiftPxLoc, 0f, 0f)
@@ -225,6 +231,11 @@ class LedMatrixRenderer(
         GLES20.glBindAttribLocation(prog, 0, "aPos")
         GLES20.glBindAttribLocation(prog, 1, "aUv")
         GLES20.glLinkProgram(prog)
+        val linked = IntArray(1)
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linked, 0)
+        if (linked[0] == 0) {
+            android.util.Log.e("OrcPixelsGL", "program link failed: " + GLES20.glGetProgramInfoLog(prog))
+        }
         GLES20.glDeleteShader(vs)
         GLES20.glDeleteShader(fs)
         return prog
@@ -234,6 +245,11 @@ class LedMatrixRenderer(
         val id = GLES20.glCreateShader(type)
         GLES20.glShaderSource(id, src)
         GLES20.glCompileShader(id)
+        val ok = IntArray(1)
+        GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, ok, 0)
+        if (ok[0] == 0) {
+            android.util.Log.e("OrcPixelsGL", "shader compile failed: " + GLES20.glGetShaderInfoLog(id))
+        }
         return id
     }
 
@@ -266,7 +282,7 @@ precision mediump float;
 varying vec2 vUv;
 uniform sampler2D uTex;
 uniform vec2 uGridSize;
-uniform vec2 uViewport;
+uniform vec2 uActiveSize;
 uniform int uStyle;
 uniform float uBrightness;
 uniform float uGap;
@@ -279,8 +295,8 @@ vec3 sampleCell(vec2 cell) {
 
 // LED dots (modes 4 = square, 5 = round): crisp, pixel-snapped, no filtering. Same math as DotGeometry.kt.
 vec4 ledDots(bool roundDot) {
-    vec2 cellPx = uViewport / uGridSize;
-    vec2 p = floor(vUv * uViewport);
+    vec2 cellPx = uActiveSize / uGridSize;
+    vec2 p = floor(vUv * uActiveSize);
     vec2 c = clamp(ceil((p + 0.5) / cellPx) - 1.0, vec2(0.0), uGridSize - 1.0);
     vec2 s0 = floor(c * cellPx + 0.5);
     vec2 s1 = floor((c + 1.0) * cellPx + 0.5);
