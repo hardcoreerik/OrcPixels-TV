@@ -1,0 +1,27 @@
+# local machine settings
+local.properties
+signing.properties
+*.signing.properties
+# keys and keystores (never commit)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+# build output
+.gradle/
+build/
+app/build/
+app/release/
+*.apk
+*.aab
+*.idsig
+captures/
+.cxx/
+.externalNativeBuild/
+# IDE
+*.iml
+.idea/
+.DS_Store
+# local-only lists (e.g. presets left out of the public build)
+*.local.json

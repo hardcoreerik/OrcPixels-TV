@@ -1,0 +1,22 @@
+OrcPixels TV
+Copyright (c) 2026 Oregon Radio Company LLC. Licensed under the MIT License (see LICENSE).
+
+Oregon Radio Company, OrcPixels, OrcSDR and the orc artwork are names/marks of Oregon Radio
+Company LLC; the MIT licence covers the code and bundled art, not the right to use the names
+as your own brand.
+
+Bundled content
+---------------
+* The loops and preset cards in app/src/main/assets/standalone/ are rendered from the
+  OrcPixels project (https://github.com/hardcoreerik/OrcPixels, MIT License, same copyright
+  holder) by tools/build_standalone_assets.py.
+* The Gradle wrapper (gradlew, gradlew.bat, gradle/wrapper/*) is from the Gradle project,
+  Apache License 2.0.
+* AndroidX / Jetpack Compose libraries are pulled in at build time under the Apache License 2.0.
+
+Online data sources (fetched at run time, not bundled)
+------------------------------------------------------
+Standalone live screens call public APIs. Each has its own terms; polling is deliberately modest:
+Open-Meteo (weather), NOAA SWPC (solar flux, Kp index), CoinGecko (crypto prices),
+wheretheiss.at (ISS position) and the GitHub REST API (public repo stats, only if you enter a
+GitHub user name on the setup page).
