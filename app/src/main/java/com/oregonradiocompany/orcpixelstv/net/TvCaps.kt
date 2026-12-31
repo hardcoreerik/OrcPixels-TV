@@ -26,6 +26,8 @@ object TvCaps {
             put("status", true)
             put("stats_overlay", true)
             put("latest_wins", true)
+            // Full screen video (OrcPixels "Full screen video" display style); older PCs ignore it.
+            put("video", com.oregonradiocompany.orcpixelstv.video.VideoCaps.json())
         }
     }
 
@@ -40,6 +42,18 @@ object TvCaps {
         put("dropped_render", s.glDroppedTotal)
         put("frame_w", s.w)
         put("frame_h", s.h)
+        put("video_active", s.videoActive)
+        if (s.videoActive || s.videoDecoder.isNotEmpty()) {
+            put("video_codec", s.videoCodec)
+            put("video_w", s.videoW)
+            put("video_h", s.videoH)
+            put("video_fps", r1(s.videoFps))
+            put("video_kbps", r1(s.videoKbps))
+            put("video_latency_ms", r1(s.videoLatencyMs))
+            put("video_dropped", s.videoDropped)
+            put("video_decoder", s.videoDecoder)
+            if (s.videoError.isNotEmpty()) put("video_error", s.videoError)
+        }
     }
 
     fun renderStyle(st: TvUiState): JSONObject = JSONObject().apply {

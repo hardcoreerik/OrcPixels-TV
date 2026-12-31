@@ -43,6 +43,10 @@ class TvLanServer(
     private val onStatsOverlay: (Boolean) -> Unit = {},
     private val onLaunchOnBoot: (Boolean) -> Unit = {},
     private val setupApi: SetupApi? = null,
+    /** Full screen video (video/VideoProtocol.kt): start / stop a session, and its packets. */
+    private val onVideoStart: (JSONObject) -> Boolean = { false },
+    private val onVideoStop: (Int) -> Unit = {},
+    private val onVideoPacket: (ByteArray) -> Unit = {},
 ) {
     private val wsClients = AtomicInteger(0)
     private val running = AtomicBoolean(false)
@@ -323,10 +327,14 @@ class TvLanServer(
             while (running.get()) {
                 val msg = FrameProtocol.readWsMessage(input) ?: break
                 when (msg.opcode) {
-                    0x2 -> { // binary OP frame
-                        stats.netFrames.incrementAndGet()
-                        stats.netBytes.addAndGet(msg.payload.size.toLong())
-                        slot.offer(msg.payload)
+                    0x2 -> {
+                        if (com.oregonradiocompany.orcpixelstv.video.VideoProtocol.isVideoPacket(msg.payload)) {
+                            onVideoPacket(msg.payload) // full screen video: its own decoder, never the LED slot
+                        } else { // binary OP frame
+                            stats.netFrames.incrementAndGet()
+                            stats.netBytes.addAndGet(msg.payload.size.toLong())
+                            slot.offer(msg.payload)
+                        }
                     }
                     0x1 -> { // text JSON control
                         val obj = try {
@@ -357,6 +365,14 @@ class TvLanServer(
                                 "status", "hello", "caps" ->
                                     reply(TvCaps.status(appVersion, getMaxTexture(), getState()))
                                 "stats_overlay" -> onStatsOverlay(obj.optBoolean("on", true))
+                                "video_start" -> {
+                                    val ok = onVideoStart(obj)
+                                    if (obj.optBoolean("ack", false)) {
+                                        reply(JSONObject().put("type", "video_ack").put("session", obj.optInt("session"))
+                                            .put("ok", ok))
+                                    }
+                                }
+                                "video_stop" -> onVideoStop(obj.optInt("session", -1))
                             }
                         }
                     }

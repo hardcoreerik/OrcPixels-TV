@@ -47,6 +47,8 @@ class DisplayRuntime private constructor(context: Context) {
     val vault = TvVault(appContext)
     val stats = RenderStats()
     val renderer = LedMatrixRenderer(stats)
+    /** Full screen video from the PC (MediaCodec -> SurfaceView); see video/VideoSink.kt. */
+    val video = com.oregonradiocompany.orcpixelstv.video.VideoSink(onActive = ::onVideoActive)
 
     /**
      * The screensaver (DreamService) draws with its own GLSurfaceView and GL context, often while the
@@ -170,6 +172,9 @@ class DisplayRuntime private constructor(context: Context) {
         onStatsOverlay = ::setStatsOverlay,
         onLaunchOnBoot = ::setLaunchOnBoot,
         setupApi = setupApi,
+        onVideoStart = ::startVideo,
+        onVideoStop = { id -> video.stop(id) },
+        onVideoPacket = ::submitVideoPacket,
     )
 
     @Volatile
@@ -200,11 +205,17 @@ class DisplayRuntime private constructor(context: Context) {
         scope.launch {
             while (true) {
                 delay(1_000L)
-                val snap = stats.snapshot(System.currentTimeMillis())
+                val nowMs = System.currentTimeMillis()
+                val v = video.snapshot(nowMs)
+                val snap = stats.snapshot(nowMs).copy(
+                    videoActive = v.active, videoCodec = v.codec, videoW = v.width, videoH = v.height,
+                    videoFps = v.fps, videoKbps = v.kbps, videoLatencyMs = v.latencyMs, videoDropped = v.dropped,
+                    videoDecoder = v.decoder, videoError = v.error,
+                )
                 _state.update {
                     it.copy(
                         stats = snap,
-                        fps = if (it.mode == "lan") snap.inFps else it.fps,
+                        fps = if (it.mode == "lan") (if (v.active) v.fps else snap.inFps) else it.fps,
                         lastLanFrameAtMs = maxOf(it.lastLanFrameAtMs, lastLanFrameAtMs),
                     )
                 }
@@ -317,6 +328,7 @@ class DisplayRuntime private constructor(context: Context) {
      */
     fun submitLanFrame(width: Int, height: Int, rgb: ByteArray) {
         if (_state.value.displayMode != TvVault.MODE_LAN) return
+        if (video.session != null) video.stop()           // the PC went back to LED frames
         val now = System.currentTimeMillis()
         lastLanFrameAtMs = now
         stats.lastW = width
@@ -336,6 +348,39 @@ class DisplayRuntime private constructor(context: Context) {
                 )
             }
         }
+    }
+
+    /** video_start from the PC. Only in LAN mode (Standalone keeps the TV's own rotation). */
+    private fun startVideo(obj: JSONObject): Boolean {
+        if (_state.value.displayMode != TvVault.MODE_LAN) return false
+        val s = com.oregonradiocompany.orcpixelstv.video.VideoProtocol.parseStart(obj) ?: return false
+        if (s.isH264 && com.oregonradiocompany.orcpixelstv.video.VideoCaps.h264() == null) return false
+        video.start(s)
+        return true
+    }
+
+    private fun submitVideoPacket(payload: ByteArray) {
+        if (_state.value.displayMode != TvVault.MODE_LAN) return
+        val p = try {
+            com.oregonradiocompany.orcpixelstv.video.VideoProtocol.parsePacket(payload, System.nanoTime())
+        } catch (_: Exception) {
+            return
+        }
+        video.offer(p)
+        val now = System.currentTimeMillis()
+        lastLanFrameAtMs = now                             // the PC is feeding: the standalone rotation rests
+        if (now - lastLanStateAtMs >= 500L) {
+            lastLanStateAtMs = now
+            _state.update { it.copy(lastLanFrameAtMs = now, lanConnected = true, mode = "lan") }
+        }
+    }
+
+    private fun onVideoActive(s: com.oregonradiocompany.orcpixelstv.video.VideoProtocol.Session?) {
+        _state.update {
+            if (s != null) it.copy(videoActive = true, mode = "lan", frameWidth = s.width, frameHeight = s.height)
+            else it.copy(videoActive = false)
+        }
+        showHudNotice(if (s != null) "Full screen video " + s.width + "x" + s.height else "LED matrix")
     }
 
     private fun publishFrame(frame: PixelFrame) {
@@ -362,6 +407,7 @@ class DisplayRuntime private constructor(context: Context) {
         val m = if (mode == TvVault.MODE_LAN) TvVault.MODE_LAN else TvVault.MODE_STANDALONE
         vault.setDisplayMode(m)
         lastLanFrameAtMs = 0L
+        if (m != TvVault.MODE_LAN) video.stop()
         _state.update { it.copy(displayMode = m, lastLanFrameAtMs = 0L) }
         showHudNotice(if (m == TvVault.MODE_LAN) "Mode: PC over LAN" else "Mode: Standalone")
     }

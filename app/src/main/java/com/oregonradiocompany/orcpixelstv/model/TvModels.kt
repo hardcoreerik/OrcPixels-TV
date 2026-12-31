@@ -64,4 +64,6 @@ data class TvUiState(
     /** standalone (default, the TV's own rotation) or lan (PC-fed, rotation when the PC is quiet). */
     val displayMode: String = "standalone",
     val currentScreen: String = "",
+    /** The PC is sending full screen video (Music Sync in "Full screen video" style): show it, not the LED matrix. */
+    val videoActive: Boolean = false,
 )

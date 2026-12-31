@@ -65,6 +65,17 @@ data class StatsSnapshot(
     val glDroppedTotal: Long = 0L,
     val w: Int = 0,
     val h: Int = 0,
+    // full screen video (video/VideoSink.kt)
+    val videoActive: Boolean = false,
+    val videoCodec: String = "",
+    val videoW: Int = 0,
+    val videoH: Int = 0,
+    val videoFps: Float = 0f,
+    val videoKbps: Float = 0f,
+    val videoLatencyMs: Float = 0f,
+    val videoDropped: Long = 0L,
+    val videoDecoder: String = "",
+    val videoError: String = "",
 )
 
 /**

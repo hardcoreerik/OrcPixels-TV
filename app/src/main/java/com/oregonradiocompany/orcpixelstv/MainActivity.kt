@@ -75,10 +75,19 @@ class MainActivity : ComponentActivity() {
                     .fillMaxSize()
                     .background(Color.Black),
             ) {
-                LedMatrixView(
-                    renderer = runtime.renderer,
-                    modifier = Modifier.fillMaxSize(),
-                )
+                if (state.videoActive) {
+                    // Full screen video from the PC: hardware video plane, no LED shader (the GL view is
+                    // removed, so the GPU is idle).
+                    com.oregonradiocompany.orcpixelstv.video.VideoView(
+                        sink = runtime.video,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    LedMatrixView(
+                        renderer = runtime.renderer,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
                 if (state.statsOverlay) {
                     Text(
                         text = statsLine(state),
@@ -388,6 +397,11 @@ private fun TvOverlayCard(
 
 private fun statsLine(st: TvUiState): String {
     val s = st.stats
+    if (st.videoActive) {
+        return "VIDEO %s %dx%d  %.1f fps  %.0f kbit/s\nlatency %.0f ms  dropped %d  %s".format(
+            s.videoCodec, s.videoW, s.videoH, s.videoFps, s.videoKbps, s.videoLatencyMs, s.videoDropped, s.videoDecoder,
+        )
+    }
     val link = if (st.mode == "lan" && st.lanConnected) "LAN" else st.mode.uppercase()
     val style = if (st.ledStyle.isDots) "${st.ledStyle.id} gap ${(st.dotGap * 100).toInt()}%" else st.ledStyle.id
     return "%s %dx%d  in %.1f  shown %.1f  draw %.0f fps\ndecode %.1f ms  %.0f kbit/s  dropped %d/%d  %s".format(
