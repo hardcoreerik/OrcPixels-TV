@@ -73,6 +73,21 @@ class LedMatrixRenderer(
     private var uPointUnlit = -1
     private var uPointRound = -1
 
+    private var maskProgram = 0
+    private var maskTexId = 0
+    private var maskGridW = 0
+    private var maskGridH = 0
+    private var maskActiveW = 0
+    private var maskActiveH = 0
+    private var maskGap = -1f
+    private var maskRound = false
+    private var uMaskFrame = -1
+    private var uMaskLookup = -1
+    private var uMaskGrid = -1
+    private var uMaskActive = -1
+    private var uMaskOrigin = -1
+    private var uMaskBrightness = -1
+    private var uMaskUnlit = -1
     private var uTexLoc = -1
     private var uGridSizeLoc = -1
     private var uViewportLoc = -1
@@ -124,6 +139,20 @@ class LedMatrixRenderer(
         uPointRound = GLES20.glGetUniformLocation(pointProgram, "uRound")
         pointGridW = 0
         pointGridH = 0
+        maskProgram = buildProgram(MASK_VERTEX_SHADER, MASK_FRAGMENT_SHADER)
+        uMaskFrame = GLES20.glGetUniformLocation(maskProgram, "uTex")
+        uMaskLookup = GLES20.glGetUniformLocation(maskProgram, "uLookup")
+        uMaskGrid = GLES20.glGetUniformLocation(maskProgram, "uGridSize")
+        uMaskActive = GLES20.glGetUniformLocation(maskProgram, "uActiveSize")
+        uMaskOrigin = GLES20.glGetUniformLocation(maskProgram, "uOrigin")
+        uMaskBrightness = GLES20.glGetUniformLocation(maskProgram, "uBrightness")
+        uMaskUnlit = GLES20.glGetUniformLocation(maskProgram, "uUnlit")
+        maskGridW = 0
+        maskGridH = 0
+        if (maskTexId != 0) {
+            GLES20.glDeleteTextures(1, intArrayOf(maskTexId), 0)
+            maskTexId = 0
+        }
         uTexLoc = GLES20.glGetUniformLocation(programId, "uTex")
         uGridSizeLoc = GLES20.glGetUniformLocation(programId, "uGridSize")
         uViewportLoc = GLES20.glGetUniformLocation(programId, "uViewport")
@@ -174,7 +203,7 @@ class LedMatrixRenderer(
         GLES20.glViewport(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
 
         if (ledStyle.isDots) {
-            drawDotPoints(rect[2], rect[3])
+            drawDotMask(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
             return
         }
 
@@ -202,6 +231,83 @@ class LedMatrixRenderer(
     }
 
 
+
+    private fun drawDotMask(originX: Int, originY: Int, activeW: Int, activeH: Int) {
+        if (activeW > maxTextureSize || activeH > maxTextureSize) {
+            drawDotPoints(activeW, activeH)
+            return
+        }
+        val gap = dotGap.coerceIn(RenderStyle.GAP_MIN, RenderStyle.GAP_MAX)
+        val round = ledStyle.shaderMode == 5
+        ensureMask(texW, texH, activeW, activeH, gap, round)
+
+        GLES20.glUseProgram(maskProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glUniform1i(uMaskFrame, 0)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
+        GLES20.glUniform1i(uMaskLookup, 1)
+        GLES20.glUniform2f(uMaskGrid, texW.toFloat(), texH.toFloat())
+        GLES20.glUniform2f(uMaskActive, activeW.toFloat(), activeH.toFloat())
+        GLES20.glUniform2f(uMaskOrigin, originX.toFloat(), originY.toFloat())
+        GLES20.glUniform1f(uMaskBrightness, brightness.coerceIn(0f, 1f))
+        GLES20.glUniform1f(uMaskUnlit, dotUnlit.coerceIn(0f, RenderStyle.UNLIT_MAX))
+
+        quadVerts.position(0)
+        GLES20.glEnableVertexAttribArray(0)
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 16, quadVerts)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+    }
+
+    private fun ensureMask(gridW: Int, gridH: Int, activeW: Int, activeH: Int, gap: Float, round: Boolean) {
+        if (maskTexId != 0 && maskGridW == gridW && maskGridH == gridH &&
+            maskActiveW == activeW && maskActiveH == activeH && maskGap == gap && maskRound == round
+        ) return
+        maskGridW = gridW
+        maskGridH = gridH
+        maskActiveW = activeW
+        maskActiveH = activeH
+        maskGap = gap
+        maskRound = round
+
+        val cx = activeW.toDouble() / gridW
+        val cy = activeH.toDouble() / gridH
+        val colOf = IntArray(activeW) { DotGeometry.cellOf(it, cx, gridW) }
+        val rowOf = IntArray(activeH) { DotGeometry.cellOf(it, cy, gridH) }
+        val bytes = ByteArray(activeW * activeH * 4)
+        var o = 0
+        for (y in 0 until activeH) {
+            val row = rowOf[y]
+            for (x in 0 until activeW) {
+                val c = colOf[x]
+                bytes[o] = (c and 0xFF).toByte()
+                bytes[o + 1] = ((c shr 8) and 0xFF).toByte()
+                bytes[o + 2] = (row and 0xFF).toByte()
+                bytes[o + 3] = if (DotGeometry.insideDot(x, y, gridW, gridH, activeW, activeH, gap, round)) 0xFF.toByte() else 0
+                o += 4
+            }
+        }
+        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buf.put(bytes)
+        buf.position(0)
+        if (maskTexId == 0) {
+            val ids = IntArray(1)
+            GLES20.glGenTextures(1, ids, 0)
+            maskTexId = ids[0]
+        }
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, maskTexId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+        GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+        GLES20.glTexImage2D(
+            GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, activeW, activeH, 0,
+            GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf,
+        )
+    }
     private fun drawDotPoints(activeW: Int, activeH: Int) {
         val frame = lastFrame.get() ?: return
         if (frame.width != texW || frame.height != texH) return
@@ -525,6 +631,41 @@ void main() {
 }
 """
     
+
+        private const val MASK_VERTEX_SHADER = """
+attribute vec2 aPos;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+}
+"""
+
+        private const val MASK_FRAGMENT_SHADER = """
+precision mediump float;
+uniform sampler2D uTex;
+uniform sampler2D uLookup;
+uniform vec2 uGridSize;
+uniform vec2 uActiveSize;
+uniform vec2 uOrigin;
+uniform float uBrightness;
+uniform float uUnlit;
+void main() {
+    float px = floor(gl_FragCoord.x) - uOrigin.x;
+    float pyBottom = floor(gl_FragCoord.y) - uOrigin.y;
+    float pyTop = uActiveSize.y - 1.0 - pyBottom;
+    vec2 luv = (vec2(px, pyTop) + vec2(0.5)) / uActiveSize;
+    vec4 look = texture2D(uLookup, luv);
+    float cellX = floor(look.r * 255.0 + 0.5) + floor(look.g * 255.0 + 0.5) * 256.0;
+    float cellY = floor(look.b * 255.0 + 0.5);
+    vec2 cell = vec2(cellX, cellY);
+    vec3 col = texture2D(uTex, (cell + vec2(0.5)) / uGridSize).rgb;
+    float inside = step(0.5, look.a);
+    float luma = max(col.r, max(col.g, col.b));
+    vec3 unlit = vec3(uUnlit * 0.9, uUnlit, uUnlit * 1.1);
+    vec3 lit = mix(unlit, col, step(0.02, luma));
+    vec3 gapCol = vec3(0.008, 0.009, 0.011);
+    gl_FragColor = vec4(clamp(mix(gapCol, lit, inside) * uBrightness, 0.0, 1.0), 1.0);
+}
+"""
         private const val POINT_VERTEX_SHADER = """
 attribute vec2 aPos;
 attribute float aPointSize;
