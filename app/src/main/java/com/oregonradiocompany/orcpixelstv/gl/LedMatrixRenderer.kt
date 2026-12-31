@@ -22,7 +22,7 @@ class LedMatrixRenderer(
     private val lastFrame = AtomicReference<PixelFrame?>(null)
 
     @Volatile
-    var ledStyle: LedStyle = LedStyle.ROUND_LED
+    var ledStyle: LedStyle = LedStyle.PLAIN_TV
 
     @Volatile
     var brightness: Float = 0.75f
@@ -73,6 +73,9 @@ class LedMatrixRenderer(
     private var uPointUnlit = -1
     private var uPointRound = -1
 
+    private var plainProgram = 0
+    private var uPlainTex = -1
+    private var uPlainBrightness = -1
     private var maskProgram = 0
     private var maskTexId = 0
     private var maskGridW = 0
@@ -139,6 +142,9 @@ class LedMatrixRenderer(
         uPointRound = GLES20.glGetUniformLocation(pointProgram, "uRound")
         pointGridW = 0
         pointGridH = 0
+        plainProgram = buildProgram(PLAIN_VERTEX_SHADER, PLAIN_FRAGMENT_SHADER)
+        uPlainTex = GLES20.glGetUniformLocation(plainProgram, "uTex")
+        uPlainBrightness = GLES20.glGetUniformLocation(plainProgram, "uBrightness")
         maskProgram = buildProgram(MASK_VERTEX_SHADER, MASK_FRAGMENT_SHADER)
         uMaskFrame = GLES20.glGetUniformLocation(maskProgram, "uTex")
         uMaskLookup = GLES20.glGetUniformLocation(maskProgram, "uLookup")
@@ -202,6 +208,11 @@ class LedMatrixRenderer(
         val shift = currentShiftPx()
         GLES20.glViewport(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
 
+        if (ledStyle == LedStyle.PLAIN_TV) {
+            drawPlain()
+            return
+        }
+
         if (ledStyle.isDots) {
             drawDotMask(rect[0] + shift.first.toInt(), rect[1] + shift.second.toInt(), rect[2], rect[3])
             return
@@ -232,6 +243,27 @@ class LedMatrixRenderer(
 
 
 
+
+    /** Plain TV: the received frame, bilinear, full screen. No dot mask, gap, bloom or OLED shift. */
+    private fun drawPlain() {
+        GLES20.glViewport(0, 0, viewportW, viewportH)
+        GLES20.glUseProgram(plainProgram)
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        GLES20.glUniform1i(uPlainTex, 0)
+        GLES20.glUniform1f(uPlainBrightness, brightness.coerceIn(0f, 1f))
+        quadVerts.position(0)
+        GLES20.glEnableVertexAttribArray(0)
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 16, quadVerts)
+        quadVerts.position(2)
+        GLES20.glEnableVertexAttribArray(1)
+        GLES20.glVertexAttribPointer(1, 2, GLES20.GL_FLOAT, false, 16, quadVerts)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+    }
     private fun drawDotMask(originX: Int, originY: Int, activeW: Int, activeH: Int) {
         if (activeW > maxTextureSize || activeH > maxTextureSize) {
             drawDotPoints(activeW, activeH)
@@ -632,6 +664,26 @@ void main() {
 """
     
 
+
+        private const val PLAIN_VERTEX_SHADER = """
+attribute vec2 aPos;
+attribute vec2 aUv;
+varying vec2 vUv;
+void main() {
+    gl_Position = vec4(aPos, 0.0, 1.0);
+    vUv = aUv;
+}
+"""
+
+        private const val PLAIN_FRAGMENT_SHADER = """
+precision mediump float;
+varying vec2 vUv;
+uniform sampler2D uTex;
+uniform float uBrightness;
+void main() {
+    gl_FragColor = vec4(texture2D(uTex, vUv).rgb * uBrightness, 1.0);
+}
+"""
         private const val MASK_VERTEX_SHADER = """
 attribute vec2 aPos;
 void main() {

@@ -389,7 +389,9 @@ class DisplayRuntime private constructor(context: Context) {
         )
         val rs = RenderStyle.fromJson(obj, cur) ?: return
         // A gap-only change keeps a legacy style; a dot shape switches to the LED dots renderer.
-        val style = if (obj.has("dot")) rs.ledStyle else st.ledStyle
+        // Plain TV stays plain when the PC resends render_style on connect or a density change.
+        // An explicit led_style in /api/config still switches styles.
+        val style = if (st.ledStyle == LedStyle.PLAIN_TV) st.ledStyle else if (obj.has("dot")) rs.ledStyle else st.ledStyle
         vault.setLedStyle(style)
         vault.setDotGap(rs.gap)
         vault.setDotUnlit(rs.unlit)
