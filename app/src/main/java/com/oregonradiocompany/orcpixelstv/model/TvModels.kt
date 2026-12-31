@@ -6,12 +6,14 @@ enum class LedStyle(val id: String, val label: String, val shaderMode: Int) {
     CRISP_PIXEL("crisp_pixel", "Crisp Pixel Art", 2),
     HUB75_SMD("hub75_smd", "HUB75 Fine Matrix", 3),
     DOT_SQUARE("dot_square", "LED Dots Square", 4),
-    DOT_ROUND("dot_round", "LED Dots Round", 5);
+    DOT_ROUND("dot_round", "LED Dots Round", 5),
+    PLAIN_TV("plain_tv", "Plain TV", 6);
 
     val isDots: Boolean get() = shaderMode >= 4
 
     companion object {
-        fun fromId(id: String?): LedStyle = entries.firstOrNull { it.id == id } ?: ROUND_LED
+        fun fromId(id: String?): LedStyle =
+            if (id == null) PLAIN_TV else entries.firstOrNull { it.id == id } ?: ROUND_LED
     }
 }
 
@@ -34,7 +36,7 @@ class PixelFrame(
 )
 
 data class TvUiState(
-    val ledStyle: LedStyle = LedStyle.ROUND_LED,
+    val ledStyle: LedStyle = LedStyle.PLAIN_TV,
     val layoutPreset: LayoutPreset = LayoutPreset.WALL_160x90,
     val brightness: Int = 75,
     val oledShiftEnabled: Boolean = true,

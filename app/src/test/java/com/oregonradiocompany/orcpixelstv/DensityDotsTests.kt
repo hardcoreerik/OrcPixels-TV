@@ -153,7 +153,7 @@ class DensityDotsTests {
     fun ledStylesIncludeDots() {
         assertEquals(LedStyle.DOT_SQUARE, LedStyle.fromId("dot_square"))
         assertEquals(LedStyle.DOT_ROUND, LedStyle.fromId("dot_round"))
-        assertEquals(6, LedStyle.entries.map { it.shaderMode }.distinct().size)
+        assertEquals(7, LedStyle.entries.map { it.shaderMode }.distinct().size)
         assertTrue(LedStyle.DOT_ROUND.isDots)
         assertFalse(LedStyle.ROUND_LED.isDots)
     }
