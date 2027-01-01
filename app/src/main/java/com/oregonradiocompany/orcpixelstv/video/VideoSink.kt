@@ -46,6 +46,7 @@ class VideoSink(
     private var codecFor: VideoProtocol.Session? = null
     private var codecSurface: Surface? = null
     private var wantKey = true
+    private var lastMediaPtsUs = 0L
     private val rxByPts = HashMap<Long, Long>()
     private var bitmap: Bitmap? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -216,7 +217,8 @@ class VideoSink(
             try {
                 if (s.isMediaCodec) {
                     synchronized(codecLock) {
-                        if (p != null) feedCodecLocked(s, surf, p)
+                        drainLocked(info)
+                        if (p != null) feedCodecLocked(s, surf, p, info)
                         drainLocked(info)
                     }
                 } else if (p != null) {
@@ -236,7 +238,7 @@ class VideoSink(
         synchronized(codecLock) { releaseCodecLocked() }
     }
 
-    private fun feedCodecLocked(s: VideoProtocol.Session, surf: Surface, p: VideoProtocol.Packet) {
+    private fun feedCodecLocked(s: VideoProtocol.Session, surf: Surface, p: VideoProtocol.Packet, info: MediaCodec.BufferInfo) {
         if (p.session != s.id) return
         if (codec != null && (codecFor != s || codecSurface !== surf)) releaseCodecLocked()
         if (wantKey && !p.key) {
@@ -251,7 +253,11 @@ class VideoSink(
             createCodecLocked(s, surf, p)
         }
         val c = codec ?: return
-        val idx = c.dequeueInputBuffer(20_000)
+        var idx = c.dequeueInputBuffer(0)
+        if (idx < 0) {
+            drainLocked(info)
+            idx = c.dequeueInputBuffer(20_000)
+        }
         if (idx < 0) {
             dropped.incrementAndGet()
             wantKey = true                    // a skipped P-frame would smear until the next keyframe
@@ -259,16 +265,19 @@ class VideoSink(
         }
         val buf: ByteBuffer = c.getInputBuffer(idx) ?: return
         buf.clear()
+        val rawPtsUs = if (p.rxNanos > 0L) p.rxNanos / 1000L else (System.nanoTime() / 1000L)
+        val mediaPtsUs = if (rawPtsUs > lastMediaPtsUs) rawPtsUs else lastMediaPtsUs + 1L
+        lastMediaPtsUs = mediaPtsUs
         if (p.length > buf.capacity()) {
-            c.queueInputBuffer(idx, 0, 0, p.ptsUs, 0)
+            c.queueInputBuffer(idx, 0, 0, mediaPtsUs, 0)
             dropped.incrementAndGet()
             wantKey = true
             return
         }
         buf.put(p.data, p.offset, p.length)
         if (rxByPts.size > 256) rxByPts.clear()
-        rxByPts[p.ptsUs] = p.rxNanos
-        c.queueInputBuffer(idx, 0, p.length, p.ptsUs, if (p.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+        rxByPts[mediaPtsUs] = p.rxNanos
+        c.queueInputBuffer(idx, 0, p.length, mediaPtsUs, if (p.key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
         wantKey = false
     }
 
@@ -315,6 +324,7 @@ class VideoSink(
         codecSurface = surf
         decoderName = c.name
         rxByPts.clear()
+        lastMediaPtsUs = 0L
         wantKey = false
     }
 
@@ -331,6 +341,7 @@ class VideoSink(
             c.release()
         } catch (_: Exception) {
         }
+        lastMediaPtsUs = 0L
         wantKey = true
     }
 
@@ -372,7 +383,7 @@ class VideoSink(
     companion object {
         const val MIME = "video/avc"
         const val MIME_HEVC = "video/hevc"
-        const val MAX_QUEUE = 8                // ~130 ms at 60 fps; more than that is dropped, not played late
+        const val MAX_QUEUE = 24               // ~400 ms at 60 fps; rides out brief GC/Wi-Fi bursts without keyframe flushes
         const val IDLE_MS = 10_000L            // no packets this long: back to the LED matrix
     }
 }
