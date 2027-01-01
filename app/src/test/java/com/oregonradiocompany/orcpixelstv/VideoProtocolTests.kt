@@ -50,7 +50,13 @@ class VideoProtocolTests {
         assertTrue(s.isH264)
         assertEquals(1280, s.width)
         assertNull(VideoProtocol.parseStart(JSONObject("""{"codec":"vp9","width":1280,"height":720}""")))
-        assertNull(VideoProtocol.parseStart(JSONObject("""{"codec":"h264","width":3840,"height":2160}""")))
+        assertNull(VideoProtocol.parseStart(JSONObject("""{"codec":"hevc","width":7680,"height":4320}""")))
+        val uhd = VideoProtocol.parseStart(JSONObject("""{"type":"video_start","session":9,"codec":"hevc","width":3840,"height":2160,"fps":60}"""))
+        assertNotNull(uhd)
+        assertTrue(uhd!!.isHevc)
+        assertTrue(uhd.isMediaCodec)
+        assertEquals("video/hevc", uhd.mime)
+        assertNotNull(VideoProtocol.parseStart(JSONObject("""{"codec":"h264","width":3840,"height":2160}""")))
         assertEquals("mjpeg", VideoProtocol.parseStart(JSONObject("""{"codec":"mjpeg","width":640,"height":360}"""))!!.codec)
     }
 
@@ -67,5 +73,20 @@ class VideoProtocolTests {
         assertArrayEquals(sps, cfg!!.first)
         assertArrayEquals(pps, cfg.second)
         assertNull(VideoProtocol.codecConfig(idr, 0, idr.size))
+    }
+
+    @Test
+    fun splitsHevcVpsSpsPpsForCsd() {
+        val vps = byteArrayOf(0, 0, 0, 1, 0x40, 0x01, 0x0C) // nal type 32
+        val sps = byteArrayOf(0, 0, 0, 1, 0x42, 0x01, 0x01) // nal type 33
+        val pps = byteArrayOf(0, 0, 0, 1, 0x44, 0x01, 0xC0.toByte()) // nal type 34
+        val idr = byteArrayOf(0, 0, 1, 0x26, 0x01, 0xAF.toByte()) // nal type 19
+        val au = vps + sps + pps + idr
+        val nals = VideoProtocol.hevcNalUnits(au, 0, au.size)
+        assertEquals(listOf(32, 33, 34, 19), nals.map { it[0] })
+        val csd = VideoProtocol.hevcCodecConfig(au, 0, au.size)
+        assertNotNull(csd)
+        assertArrayEquals(vps + sps + pps, csd)
+        assertNull(VideoProtocol.hevcCodecConfig(idr, 0, idr.size))
     }
 }

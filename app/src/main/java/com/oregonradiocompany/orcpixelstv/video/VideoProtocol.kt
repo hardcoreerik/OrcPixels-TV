@@ -20,11 +20,14 @@ object VideoProtocol {
     const val HEADER_LEN = 18
     const val FLAG_KEY = 0x01
     const val FLAG_CONFIG = 0x02
-    const val MAX_DIM_W = 1920
-    const val MAX_DIM_H = 1088
+    const val MAX_DIM_W = 3840
+    const val MAX_DIM_H = 2176
 
     data class Session(val id: Int, val codec: String, val width: Int, val height: Int, val fps: Float) {
         val isH264: Boolean get() = codec == "h264"
+        val isHevc: Boolean get() = codec == "hevc"
+        val isMediaCodec: Boolean get() = isH264 || isHevc
+        val mime: String get() = if (isHevc) "video/hevc" else "video/avc"
     }
 
     class Packet(
@@ -56,7 +59,7 @@ object VideoProtocol {
     /** video_start -> Session, or null if it is not something this app can show. */
     fun parseStart(obj: JSONObject): Session? {
         val codec = obj.optString("codec", "").lowercase()
-        if (codec != "h264" && codec != "mjpeg") return null
+        if (codec != "h264" && codec != "hevc" && codec != "mjpeg") return null
         val w = obj.optInt("width", 0)
         val h = obj.optInt("height", 0)
         if (w < 16 || h < 16 || w > MAX_DIM_W || h > MAX_DIM_H) return null
@@ -98,6 +101,57 @@ object VideoProtocol {
             if (n[0] == 8 && pps == null) pps = b.copyOfRange(n[1], n[2])
         }
         return if (sps != null && pps != null) sps to pps else null
+    }
+
+    /** HEVC NAL units in an Annex-B buffer: (nal type 0..63, start code index, end) triples. */
+    fun hevcNalUnits(b: ByteArray, off: Int, len: Int): List<IntArray> {
+        val end = off + len
+        val starts = ArrayList<Int>()
+        val codeAt = ArrayList<Int>()
+        var i = off
+        while (i + 3 <= end) {
+            if (b[i].toInt() == 0 && b[i + 1].toInt() == 0 && b[i + 2].toInt() == 1) {
+                codeAt.add(if (i > off && b[i - 1].toInt() == 0) i - 1 else i)
+                starts.add(i + 3)
+                i += 3
+                continue
+            }
+            i++
+        }
+        val out = ArrayList<IntArray>(starts.size)
+        for (k in starts.indices) {
+            val s = starts[k]
+            if (s >= end) continue
+            val e = if (k + 1 < starts.size) codeAt[k + 1] else end
+            out.add(intArrayOf((b[s].toInt() ushr 1) and 0x3F, codeAt[k], e))
+        }
+        return out
+    }
+
+    /** Concatenated VPS (optional) + SPS + PPS (with start codes) for HEVC MediaCodec csd-0; null if missing SPS/PPS. */
+    fun hevcCodecConfig(b: ByteArray, off: Int, len: Int): ByteArray? {
+        var vps: ByteArray? = null
+        var sps: ByteArray? = null
+        var pps: ByteArray? = null
+        for (n in hevcNalUnits(b, off, len)) {
+            when (n[0]) {
+                32 -> if (vps == null) vps = b.copyOfRange(n[1], n[2])
+                33 -> if (sps == null) sps = b.copyOfRange(n[1], n[2])
+                34 -> if (pps == null) pps = b.copyOfRange(n[1], n[2])
+            }
+        }
+        if (sps == null || pps == null) return null
+        val total = (vps?.size ?: 0) + sps.size + pps.size
+        val out = ByteArray(total)
+        var pos = 0
+        if (vps != null) {
+            System.arraycopy(vps, 0, out, pos, vps.size)
+            pos += vps.size
+        }
+        System.arraycopy(sps, 0, out, pos, sps.size)
+        pos += sps.size
+        System.arraycopy(pps, 0, out, pos, pps.size)
+        return out
     }
 
     private fun u16(b: ByteArray, o: Int): Int = (b[o].toInt() and 0xFF) or ((b[o + 1].toInt() and 0xFF) shl 8)

@@ -214,9 +214,9 @@ class VideoSink(
                 continue
             }
             try {
-                if (s.isH264) {
+                if (s.isMediaCodec) {
                     synchronized(codecLock) {
-                        if (p != null) feedH264Locked(s, surf, p)
+                        if (p != null) feedCodecLocked(s, surf, p)
                         drainLocked(info)
                     }
                 } else if (p != null) {
@@ -236,7 +236,7 @@ class VideoSink(
         synchronized(codecLock) { releaseCodecLocked() }
     }
 
-    private fun feedH264Locked(s: VideoProtocol.Session, surf: Surface, p: VideoProtocol.Packet) {
+    private fun feedCodecLocked(s: VideoProtocol.Session, surf: Surface, p: VideoProtocol.Packet) {
         if (p.session != s.id) return
         if (codec != null && (codecFor != s || codecSurface !== surf)) releaseCodecLocked()
         if (wantKey && !p.key) {
@@ -288,14 +288,22 @@ class VideoSink(
     }
 
     private fun createCodecLocked(s: VideoProtocol.Session, surf: Surface, key: VideoProtocol.Packet) {
-        val name = VideoCaps.h264()?.name
-        val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(MIME)
-        val fmt = MediaFormat.createVideoFormat(MIME, s.width, s.height)
-        VideoProtocol.codecConfig(key.data, key.offset, key.length)?.let { (sps, pps) ->
-            fmt.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
-            fmt.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+        val mime = s.mime
+        val name = VideoCaps.decoderFor(s.codec)?.name
+        val c = if (name != null) MediaCodec.createByCodecName(name) else MediaCodec.createDecoderByType(mime)
+        val fmt = MediaFormat.createVideoFormat(mime, s.width, s.height)
+        if (s.isHevc) {
+            VideoProtocol.hevcCodecConfig(key.data, key.offset, key.length)?.let { csd ->
+                fmt.setByteBuffer("csd-0", ByteBuffer.wrap(csd))
+            }
+        } else {
+            VideoProtocol.codecConfig(key.data, key.offset, key.length)?.let { (sps, pps) ->
+                fmt.setByteBuffer("csd-0", ByteBuffer.wrap(sps))
+                fmt.setByteBuffer("csd-1", ByteBuffer.wrap(pps))
+            }
         }
-        fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxOf(256 * 1024, s.width * s.height))
+        // Lightweight RAM cap: avoid allocating 8.3 MB x N input buffers at 4K on low-RAM Android TV.
+        fmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, minOf(2 * 1024 * 1024, maxOf(256 * 1024, s.width * s.height / 4)))
         fmt.setInteger(MediaFormat.KEY_PRIORITY, 0)                       // realtime
         fmt.setInteger(MediaFormat.KEY_OPERATING_RATE, s.fps.toInt().coerceAtLeast(30))
         if (Build.VERSION.SDK_INT >= 30) fmt.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
@@ -363,6 +371,7 @@ class VideoSink(
 
     companion object {
         const val MIME = "video/avc"
+        const val MIME_HEVC = "video/hevc"
         const val MAX_QUEUE = 8                // ~130 ms at 60 fps; more than that is dropped, not played late
         const val IDLE_MS = 10_000L            // no packets this long: back to the LED matrix
     }
