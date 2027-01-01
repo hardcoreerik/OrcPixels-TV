@@ -244,14 +244,15 @@ class LedMatrixRenderer(
 
 
 
-    /** Plain TV: the received frame, bilinear, full screen. No dot mask, gap, bloom or OLED shift. */
+    /** Plain TV: full screen with no dot mask, gap, bloom or OLED shift. Low-res standalone frames use GL_NEAREST to stay sharp; hi-res PC frames use GL_LINEAR. */
     private fun drawPlain() {
         GLES20.glViewport(0, 0, viewportW, viewportH)
         GLES20.glUseProgram(plainProgram)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texId)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
-        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+        val filter = if (plainFilterIsNearest(texW, texH)) GLES20.GL_NEAREST else GLES20.GL_LINEAR
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, filter)
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, filter)
         GLES20.glUniform1i(uPlainTex, 0)
         GLES20.glUniform1f(uPlainBrightness, brightness.coerceIn(0f, 1f))
         quadVerts.position(0)
@@ -529,6 +530,9 @@ class LedMatrixRenderer(
     }
 
     companion object {
+        /** Pixel-art / standalone frames (<= 320x180) use GL_NEAREST so crisp pixel art and 3x5 text don't blur; hi-res PC frames use GL_LINEAR. */
+        fun plainFilterIsNearest(w: Int, h: Int): Boolean = w <= 320 || h <= 180
+
         /** GL_MAX_TEXTURE_SIZE of this TV's GPU, once a surface exists (GLES2 TVs report 2048-8192). */
         @Volatile
         var maxTextureSize: Int = 2048
